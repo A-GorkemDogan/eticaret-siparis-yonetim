@@ -48,9 +48,11 @@ public class Main {
         int categories = countRows(conn, "categories");
         int products = countRows(conn, "products");
         int variants = countRows(conn, "product_variants");
+        int addresses = countRows(conn, "user_addresses");
+        int reviews = countRows(conn, "product_reviews");
         return String.format(
-            "Kullanıcılar: %d (Admin + Müşteri)\nKategoriler: %d\nÜrünler: %d\nVaryantlar: %d",
-            users, categories, products, variants
+            "Kullanıcılar: %d (Admin + Müşteri)\nKategoriler: %d\nÜrünler: %d\nVaryantlar: %d\nAdresler: %d\nYorumlar: %d",
+            users, categories, products, variants, addresses, reviews
         );
     }
 

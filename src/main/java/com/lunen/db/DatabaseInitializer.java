@@ -24,16 +24,16 @@ public class DatabaseInitializer {
     public static void initialize() {
         Connection conn = DatabaseConnection.getInstance().getConnection();
         try {
-            // 1. 12 tabloluk şemayı oluştur (varsa dokunmaz)
+            // 1. 15 tabloluk şemayı oluştur (varsa dokunmaz)
             executeSqlScript(conn, "/db/schema.sql");
 
-            // 2. Katalog boşsa başlangıç ürünlerini ve PC bileşenlerini yükle
+            // 2. Varsayılan Admin ve Müşteri hesaplarını PBKDF2 hash ile ekle
+            seedDefaultUsers(conn);
+
+            // 3. Katalog boşsa başlangıç ürünlerini, örnek adresi ve doğrulanmış yorumları yükle
             if (isTableEmpty(conn, "categories")) {
                 executeSqlScript(conn, "/db/seed.sql");
             }
-
-            // 3. Varsayılan Admin ve Müşteri hesaplarını PBKDF2 hash ile ekle
-            seedDefaultUsers(conn);
 
         } catch (Exception e) {
             throw new RuntimeException("Veritabanı başlatılırken hata oluştu: " + e.getMessage(), e);

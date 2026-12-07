@@ -5,12 +5,19 @@ import java.util.List;
 
 public class Order {
 
+    public static final double FREE_SHIPPING_THRESHOLD = 1500.0;
+    public static final double STANDARD_SHIPPING_FEE = 79.90;
+
     private int id;
     private int userId;
-    private String customerName;  // Admin sipariş tablosu için yardımcı alan
-    private String customerEmail; // Admin sipariş filtresi için yardımcı alan
+    private String customerName;
+    private String customerEmail;
+    private double subtotalAmount;
+    private double shippingFee;
     private double totalAmount;
+    private String shippingAddressTitle;
     private String shippingAddress;
+    private String orderNote;
     private String paymentMethod; // KART veya IBAN
     private String paymentRef;
     private OrderStatus status = OrderStatus.CREATED;
@@ -18,6 +25,13 @@ public class Order {
     private List<OrderItem> items = new ArrayList<>();
 
     public Order() {
+    }
+
+    public static double calculateShippingFee(double subtotal) {
+        if (subtotal <= 0 || subtotal >= FREE_SHIPPING_THRESHOLD) {
+            return 0.0;
+        }
+        return STANDARD_SHIPPING_FEE;
     }
 
     public int getId() { return id; }
@@ -32,11 +46,23 @@ public class Order {
     public String getCustomerEmail() { return customerEmail; }
     public void setCustomerEmail(String customerEmail) { this.customerEmail = customerEmail; }
 
+    public double getSubtotalAmount() { return subtotalAmount; }
+    public void setSubtotalAmount(double subtotalAmount) { this.subtotalAmount = subtotalAmount; }
+
+    public double getShippingFee() { return shippingFee; }
+    public void setShippingFee(double shippingFee) { this.shippingFee = shippingFee; }
+
     public double getTotalAmount() { return totalAmount; }
     public void setTotalAmount(double totalAmount) { this.totalAmount = totalAmount; }
 
+    public String getShippingAddressTitle() { return shippingAddressTitle; }
+    public void setShippingAddressTitle(String shippingAddressTitle) { this.shippingAddressTitle = shippingAddressTitle; }
+
     public String getShippingAddress() { return shippingAddress; }
     public void setShippingAddress(String shippingAddress) { this.shippingAddress = shippingAddress; }
+
+    public String getOrderNote() { return orderNote; }
+    public void setOrderNote(String orderNote) { this.orderNote = orderNote; }
 
     public String getPaymentMethod() { return paymentMethod; }
     public void setPaymentMethod(String paymentMethod) { this.paymentMethod = paymentMethod; }
