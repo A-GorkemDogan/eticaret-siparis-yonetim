@@ -22,3 +22,31 @@
 # virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*
+
+# Maven çıktı klasörü
+target/
+
+# IntelliJ IDEA dosyaları
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# VS Code dosyaları
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+bin/
+
+# Java ve Sistem dosyaları
+*.class
+*.log
+.DS_Store
+Thumbs.db
+
+# Yerel SQLite veritabanı (binary çakışmayı önlemek için)
+*.db
+*.sqlite
