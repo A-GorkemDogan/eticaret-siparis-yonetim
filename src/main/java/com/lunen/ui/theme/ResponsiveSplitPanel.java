@@ -18,7 +18,6 @@ public class ResponsiveSplitPanel extends JPanel {
     private final JComponent rightComponent;
     private final double leftWeight;
     private final double rightWeight;
-    private final int breakpointWidth;
     private final int gap;
     private boolean stacked = false;
 
@@ -30,7 +29,6 @@ public class ResponsiveSplitPanel extends JPanel {
         this.rightComponent = rightComponent;
         this.leftWeight = leftWeight;
         this.rightWeight = rightWeight;
-        this.breakpointWidth = breakpointWidth;
         this.gap = gap;
 
         setOpaque(false);

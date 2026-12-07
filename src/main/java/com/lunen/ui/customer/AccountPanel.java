@@ -1,0 +1,716 @@
+package com.lunen.ui.customer;
+
+import com.lunen.dao.AddressDAO;
+import com.lunen.dao.FavoriteDAO;
+import com.lunen.dao.UserDAO;
+import com.lunen.model.Order;
+import com.lunen.model.OrderItem;
+import com.lunen.model.OrderStatus;
+import com.lunen.model.OrderStatusHistory;
+import com.lunen.model.Product;
+import com.lunen.model.User;
+import com.lunen.model.UserAddress;
+import com.lunen.security.SessionManager;
+import com.lunen.ui.theme.LunenComponents;
+import com.lunen.ui.theme.LunenFooter;
+import com.lunen.ui.theme.LunenProductCard;
+import com.lunen.ui.theme.LunenTheme;
+import com.lunen.ui.theme.ResponsiveSplitPanel;
+import com.lunen.ui.theme.ResponsiveWrapPanel;
+
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPasswordField;
+import javax.swing.JTextField;
+
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * 4 sekmeli responsive Hesabım sayfası: Profilim, Adreslerim, Favorilerim, Siparişlerim.
+ */
+public class AccountPanel extends JPanel {
+
+    /**
+     * Taraf B OrderDAO + State + Observer sınıflarını eklediğinde Siparişlerim sekmesini bağlamak için köprü.
+     */
+    public interface OrdersBridge {
+        List<Order> getOrdersForUser(int userId);
+        List<OrderStatusHistory> getStatusHistory(int orderId);
+        void cancelOrder(Order order);
+    }
+
+    public static final String TAB_PROFILE = "PROFILE";
+    public static final String TAB_ADDRESSES = "ADDRESSES";
+    public static final String TAB_FAVORITES = "FAVORITES";
+    public static final String TAB_ORDERS = "ORDERS";
+
+    private final UserDAO userDAO;
+    private final AddressDAO addressDAO;
+    private final FavoriteDAO favoriteDAO;
+
+    private final CardLayout tabCards;
+    private final JPanel tabHost;
+    private final Map<String, JButton> tabButtons = new LinkedHashMap<>();
+    private final LunenFooter footer;
+
+    // Profil sekmesi alanları
+    private JTextField profileNameField;
+    private JTextField profileEmailField;
+    private JTextField profilePhoneField;
+    private JTextField profileAddressField;
+    private JLabel profileStatusLabel;
+
+    private JPasswordField currentPassField;
+    private JPasswordField newPassField;
+    private JPasswordField confirmPassField;
+    private JLabel passStatusLabel;
+
+    // Adresler, Favoriler, Siparişler alanları
+    private ResponsiveWrapPanel addressesGrid;
+    private ResponsiveWrapPanel favoritesGrid;
+    private JPanel ordersListHost;
+
+    private OrdersBridge ordersBridge;
+    private Runnable onBack;
+    private Runnable onLogout;
+    private Consumer<Product> onProductClick;
+    private Consumer<String> onProfileNameUpdated;
+    private Runnable onRequestNewAddress;
+    private Consumer<UserAddress> onRequestEditAddress;
+
+    public AccountPanel(UserDAO userDAO, AddressDAO addressDAO, FavoriteDAO favoriteDAO) {
+        super(new BorderLayout());
+        this.userDAO = userDAO;
+        this.addressDAO = addressDAO;
+        this.favoriteDAO = favoriteDAO;
+        setBackground(LunenTheme.BG_PAGE);
+
+        LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
+
+        // 1. Üst Geri Tuşu + Başlık + Çıkış Yap
+        JPanel topHeader = new JPanel(new BorderLayout(12, 6));
+        topHeader.setOpaque(false);
+
+        JButton backBtn = LunenComponents.createBackButton("Alışverişe Dön");
+        backBtn.addActionListener(e -> {
+            if (onBack != null) onBack.run();
+        });
+        JPanel backWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        backWrap.setOpaque(false);
+        backWrap.add(backBtn);
+
+        JLabel titleLbl = new JLabel("Hesabım");
+        titleLbl.setFont(LunenTheme.FONT_H1);
+        titleLbl.setForeground(LunenTheme.TEXT_PRIMARY);
+
+        JButton logoutBtn = LunenComponents.createSecondaryButton("Çıkış Yap");
+        logoutBtn.addActionListener(e -> {
+            int res = JOptionPane.showConfirmDialog(this, "Oturumunuzu kapatmak istiyor musunuz?",
+                    "Çıkış Yap", JOptionPane.YES_NO_OPTION);
+            if (res == JOptionPane.YES_OPTION && onLogout != null) {
+                onLogout.run();
+            }
+        });
+        JPanel logoutWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
+        logoutWrap.setOpaque(false);
+        logoutWrap.add(logoutBtn);
+
+        topHeader.add(backWrap, BorderLayout.NORTH);
+        topHeader.add(titleLbl, BorderLayout.WEST);
+        topHeader.add(logoutWrap, BorderLayout.EAST);
+        page.addSection(topHeader, 16);
+
+        // 2. Yatay Sekme Çubuğu (ResponsiveWrapPanel ile dar pencerede alt satıra sarar)
+        ResponsiveWrapPanel tabBar = new ResponsiveWrapPanel(FlowLayout.LEFT, 10, 8);
+        addTabButton(tabBar, TAB_PROFILE, "Profilim & Şifre");
+        addTabButton(tabBar, TAB_ADDRESSES, "Adreslerim");
+        addTabButton(tabBar, TAB_FAVORITES, "Favorilerim");
+        addTabButton(tabBar, TAB_ORDERS, "Siparişlerim");
+        page.addSection(tabBar, 18);
+
+        // 3. Sekme İçerikleri
+        tabCards = new CardLayout();
+        tabHost = new JPanel(tabCards);
+        tabHost.setOpaque(false);
+        tabHost.add(buildProfileTab(), TAB_PROFILE);
+        tabHost.add(buildAddressesTab(), TAB_ADDRESSES);
+        tabHost.add(buildFavoritesTab(), TAB_FAVORITES);
+        tabHost.add(buildOrdersTab(), TAB_ORDERS);
+        page.addSection(tabHost, 28);
+
+        footer = new LunenFooter();
+        page.setFooter(footer);
+
+        add(LunenComponents.createCleanScrollPane(page), BorderLayout.CENTER);
+        selectTab(TAB_PROFILE);
+    }
+
+    public void refreshAll() {
+        loadProfileFields();
+        refreshAddresses();
+        refreshFavorites();
+        refreshOrders();
+    }
+
+    public void selectTab(String tabKey) {
+        tabCards.show(tabHost, tabKey);
+        for (Map.Entry<String, JButton> entry : tabButtons.entrySet()) {
+            boolean active = entry.getKey().equals(tabKey);
+            JButton btn = entry.getValue();
+            btn.setBackground(active ? LunenTheme.PRIMARY : LunenTheme.BG_CARD);
+            btn.setForeground(active ? Color.WHITE : LunenTheme.TEXT_PRIMARY);
+            btn.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(active ? LunenTheme.PRIMARY : LunenTheme.BORDER_STRONG, 1, true),
+                    BorderFactory.createEmptyBorder(8, 16, 8, 16)
+            ));
+        }
+
+        if (TAB_PROFILE.equals(tabKey)) loadProfileFields();
+        else if (TAB_ADDRESSES.equals(tabKey)) refreshAddresses();
+        else if (TAB_FAVORITES.equals(tabKey)) refreshFavorites();
+        else if (TAB_ORDERS.equals(tabKey)) refreshOrders();
+    }
+
+    private void addTabButton(JPanel bar, String key, String label) {
+        JButton btn = new JButton(label);
+        btn.setFont(LunenTheme.FONT_BODY_BOLD);
+        btn.setFocusPainted(false);
+        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        btn.addActionListener(e -> selectTab(key));
+        tabButtons.put(key, btn);
+        bar.add(btn);
+    }
+
+    // =========================================================================
+    // SEKME 1: PROFİL & ŞİFRE GÜNCELLEME
+    // =========================================================================
+    private JPanel buildProfileTab() {
+        // Sol Kart: Kişisel Bilgiler
+        JPanel infoCard = LunenComponents.createCardPanel(new GridBagLayout(), 24);
+        int r = 0;
+
+        JLabel h1 = new JLabel("Kişisel Bilgiler");
+        h1.setFont(LunenTheme.FONT_H2);
+        h1.setForeground(LunenTheme.TEXT_PRIMARY);
+        addRow(infoCard, h1, r++, 0, 14);
+
+        addRow(infoCard, createLabel("Ad Soyad *"), r++, 0, 5);
+        profileNameField = createInput("Adınız ve soyadınız");
+        addRow(infoCard, profileNameField, r++, 0, 12);
+
+        addRow(infoCard, createLabel("E-posta (Değiştirilemez)"), r++, 0, 5);
+        profileEmailField = createInput("");
+        profileEmailField.setEditable(false);
+        profileEmailField.setBackground(LunenTheme.BG_SUBTLE);
+        addRow(infoCard, profileEmailField, r++, 0, 12);
+
+        addRow(infoCard, createLabel("Telefon"), r++, 0, 5);
+        profilePhoneField = createInput("05XX XXX XX XX");
+        addRow(infoCard, profilePhoneField, r++, 0, 12);
+
+        addRow(infoCard, createLabel("Kısa Adres Notu"), r++, 0, 5);
+        profileAddressField = createInput("Ör. Merkez / Kırklareli");
+        addRow(infoCard, profileAddressField, r++, 0, 10);
+
+        profileStatusLabel = new JLabel(" ");
+        profileStatusLabel.setFont(LunenTheme.FONT_SMALL_BOLD);
+        profileStatusLabel.setPreferredSize(new Dimension(10, 22));
+        addRow(infoCard, profileStatusLabel, r++, 0, 10);
+
+        JButton saveProfileBtn = LunenComponents.createPrimaryButton("Bilgileri Güncelle");
+        saveProfileBtn.addActionListener(e -> handleProfileSave());
+        addRow(infoCard, saveProfileBtn, r++, 0, 0);
+
+        // Sağ Kart: Şifre Değiştirme (Mevcut Şifre Doğrulamalı)
+        JPanel passCard = LunenComponents.createCardPanel(new GridBagLayout(), 24);
+        int p = 0;
+
+        JLabel h2 = new JLabel("Şifre Değiştir");
+        h2.setFont(LunenTheme.FONT_H2);
+        h2.setForeground(LunenTheme.TEXT_PRIMARY);
+        addRow(passCard, h2, p++, 0, 14);
+
+        addRow(passCard, createLabel("Mevcut Şifre *"), p++, 0, 5);
+        currentPassField = createPassInput("Mevcut şifreniz");
+        addRow(passCard, currentPassField, p++, 0, 12);
+
+        addRow(passCard, createLabel("Yeni Şifre *"), p++, 0, 5);
+        newPassField = createPassInput("En az 6 karakter");
+        addRow(passCard, newPassField, p++, 0, 12);
+
+        addRow(passCard, createLabel("Yeni Şifre Tekrar *"), p++, 0, 5);
+        confirmPassField = createPassInput("Yeni şifreyi tekrar girin");
+        addRow(passCard, confirmPassField, p++, 0, 10);
+
+        passStatusLabel = new JLabel(" ");
+        passStatusLabel.setFont(LunenTheme.FONT_SMALL_BOLD);
+        passStatusLabel.setPreferredSize(new Dimension(10, 22));
+        addRow(passCard, passStatusLabel, p++, 0, 10);
+
+        JButton savePassBtn = LunenComponents.createPrimaryButton("Şifreyi Güncelle");
+        savePassBtn.addActionListener(e -> handlePasswordChange());
+        addRow(passCard, savePassBtn, p++, 0, 0);
+
+        return new ResponsiveSplitPanel(infoCard, passCard, 0.52, 0.48, 820, 20);
+    }
+
+    private void loadProfileFields() {
+        User u = SessionManager.getInstance().getCurrentUser();
+        if (u == null) return;
+        profileNameField.setText(u.getFullName() != null ? u.getFullName() : "");
+        profileEmailField.setText(u.getEmail() != null ? u.getEmail() : "");
+        profilePhoneField.setText(u.getPhone() != null ? u.getPhone() : "");
+        profileAddressField.setText(u.getAddress() != null ? u.getAddress() : "");
+        profileStatusLabel.setText(" ");
+        passStatusLabel.setText(" ");
+    }
+
+    private void handleProfileSave() {
+        User u = SessionManager.getInstance().getCurrentUser();
+        if (u == null) return;
+        profileStatusLabel.setText(" ");
+        try {
+            userDAO.updateProfile(
+                    u.getId(),
+                    profileNameField.getText().trim(),
+                    profilePhoneField.getText().trim(),
+                    profileAddressField.getText().trim()
+            );
+            profileStatusLabel.setForeground(LunenTheme.SUCCESS);
+            profileStatusLabel.setText("Profil bilgileriniz güncellendi.");
+            if (onProfileNameUpdated != null) {
+                onProfileNameUpdated.accept(u.getFullName());
+            }
+        } catch (IllegalArgumentException ex) {
+            profileStatusLabel.setForeground(LunenTheme.DANGER);
+            profileStatusLabel.setText(ex.getMessage());
+        } catch (Exception ex) {
+            profileStatusLabel.setForeground(LunenTheme.DANGER);
+            profileStatusLabel.setText("Profil güncellenemedi.");
+        }
+    }
+
+    private void handlePasswordChange() {
+        User u = SessionManager.getInstance().getCurrentUser();
+        if (u == null) return;
+        passStatusLabel.setText(" ");
+
+        String cur = new String(currentPassField.getPassword());
+        String next = new String(newPassField.getPassword());
+        String conf = new String(confirmPassField.getPassword());
+
+        if (!next.equals(conf)) {
+            passStatusLabel.setForeground(LunenTheme.DANGER);
+            passStatusLabel.setText("Yeni şifreler birbiriyle eşleşmiyor.");
+            return;
+        }
+        try {
+            userDAO.changePassword(u.getId(), cur, next);
+            currentPassField.setText("");
+            newPassField.setText("");
+            confirmPassField.setText("");
+            passStatusLabel.setForeground(LunenTheme.SUCCESS);
+            passStatusLabel.setText("Şifreniz başarıyla değiştirildi.");
+        } catch (IllegalArgumentException ex) {
+            passStatusLabel.setForeground(LunenTheme.DANGER);
+            passStatusLabel.setText(ex.getMessage());
+        } catch (Exception ex) {
+            passStatusLabel.setForeground(LunenTheme.DANGER);
+            passStatusLabel.setText("Şifre güncellenemedi.");
+        }
+    }
+
+    // =========================================================================
+    // SEKME 2: KAYITLI ADRESLERİM
+    // =========================================================================
+    private JPanel buildAddressesTab() {
+        JPanel panel = new JPanel(new BorderLayout(0, 14));
+        panel.setOpaque(false);
+
+        JPanel head = new JPanel(new BorderLayout());
+        head.setOpaque(false);
+        JLabel title = new JLabel("Kayıtlı Adreslerim");
+        title.setFont(LunenTheme.FONT_H2);
+        title.setForeground(LunenTheme.TEXT_PRIMARY);
+
+        JButton addBtn = LunenComponents.createPrimaryButton("+ Yeni Adres Ekle");
+        addBtn.addActionListener(e -> {
+        if (onRequestNewAddress != null) onRequestNewAddress.run();
+    });
+
+        head.add(title, BorderLayout.WEST);
+        head.add(addBtn, BorderLayout.EAST);
+
+        addressesGrid = new ResponsiveWrapPanel(FlowLayout.LEFT, 16, 16);
+
+        panel.add(head, BorderLayout.NORTH);
+        panel.add(addressesGrid, BorderLayout.CENTER);
+        return panel;
+    }
+
+    public void refreshAddresses() {
+        addressesGrid.removeAll();
+        User u = SessionManager.getInstance().getCurrentUser();
+        if (u == null) return;
+
+        List<UserAddress> list = addressDAO.getAddressesByUserId(u.getId());
+        if (list.isEmpty()) {
+            JPanel empty = LunenComponents.createCardPanel(new BorderLayout(), 24);
+            empty.setPreferredSize(new Dimension(420, 96));
+            JLabel lbl = new JLabel("Henüz kayıtlı adresiniz yok. '+ Yeni Adres Ekle' butonuyla ekleyebilirsiniz.");
+            lbl.setFont(LunenTheme.FONT_BODY);
+            lbl.setForeground(LunenTheme.TEXT_SECONDARY);
+            empty.add(lbl, BorderLayout.CENTER);
+            addressesGrid.add(empty);
+        } else {
+            for (UserAddress addr : list) {
+                addressesGrid.add(createAddressCard(addr));
+            }
+        }
+        addressesGrid.revalidate();
+        addressesGrid.repaint();
+    }
+
+    private JPanel createAddressCard(UserAddress addr) {
+        JPanel card = LunenComponents.createCardPanel(new BorderLayout(0, 10), 18);
+        card.setPreferredSize(new Dimension(350, 200));
+
+        JPanel top = new JPanel(new BorderLayout(8, 0));
+        top.setOpaque(false);
+        JLabel title = new JLabel(addr.getTitle());
+        title.setFont(LunenTheme.FONT_H3);
+        title.setForeground(LunenTheme.TEXT_PRIMARY);
+        top.add(title, BorderLayout.WEST);
+
+        if (addr.isDefaultAddress()) {
+            JLabel defBadge = new JLabel("Varsayılan");
+            defBadge.setFont(new java.awt.Font("Segoe UI", java.awt.Font.BOLD, 10));
+            defBadge.setForeground(LunenTheme.SUCCESS);
+            defBadge.setBackground(LunenTheme.SUCCESS_SOFT);
+            defBadge.setOpaque(true);
+            defBadge.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
+            top.add(defBadge, BorderLayout.EAST);
+        }
+
+        JLabel body = new JLabel(
+                "<html><body style='width:290px'><b>" + escapeHtml(addr.getRecipientFullName()) + "</b><br>"
+                        + escapeHtml(addr.getPhone()) + " · " + escapeHtml(addr.getEmail()) + "<br><br>"
+                        + escapeHtml(addr.getFormattedAddress()) + "</body></html>"
+        );
+        body.setFont(LunenTheme.FONT_SMALL);
+        body.setForeground(LunenTheme.TEXT_SECONDARY);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        actions.setOpaque(false);
+
+       if (!addr.isDefaultAddress()) {
+            JButton defBtn = createSmallTextBtn("Varsayılan Yap", LunenTheme.ACCENT);
+            defBtn.addActionListener(e -> {
+                addressDAO.setDefaultAddress(addr.getUserId(), addr.getId());
+                refreshAddresses();
+            });
+            actions.add(defBtn);
+        }
+
+        JButton editBtn = createSmallTextBtn("Düzenle", LunenTheme.TEXT_PRIMARY);
+editBtn.addActionListener(e -> {
+    if (onRequestEditAddress != null) onRequestEditAddress.accept(addr);
+});
+        JButton delBtn = createSmallTextBtn("Sil", LunenTheme.DANGER);
+        delBtn.addActionListener(e -> {
+            int res = JOptionPane.showConfirmDialog(this,
+                    "\"" + addr.getTitle() + "\" adresini silmek istiyor musunuz?",
+                    "Adresi Sil", JOptionPane.YES_NO_OPTION);
+            if (res == JOptionPane.YES_OPTION) {
+                addressDAO.deleteAddress(addr.getUserId(), addr.getId());
+                refreshAddresses();
+            }
+        });
+
+        actions.add(editBtn);
+        actions.add(delBtn);
+
+        card.add(top, BorderLayout.NORTH);
+        card.add(body, BorderLayout.CENTER);
+        card.add(actions, BorderLayout.SOUTH);
+        return card;
+    }
+
+    // =========================================================================
+    // SEKME 3: FAVORİLERİM
+    // =========================================================================
+    private JPanel buildFavoritesTab() {
+        JPanel panel = new JPanel(new BorderLayout(0, 14));
+        panel.setOpaque(false);
+
+        JLabel title = new JLabel("Favori Ürünlerim");
+        title.setFont(LunenTheme.FONT_H2);
+        title.setForeground(LunenTheme.TEXT_PRIMARY);
+
+        favoritesGrid = new ResponsiveWrapPanel(FlowLayout.LEFT, 16, 16);
+
+        panel.add(title, BorderLayout.NORTH);
+        panel.add(favoritesGrid, BorderLayout.CENTER);
+        return panel;
+    }
+
+    public void refreshFavorites() {
+        favoritesGrid.removeAll();
+        User u = SessionManager.getInstance().getCurrentUser();
+        if (u == null) return;
+
+        List<Product> favs = favoriteDAO.getFavoriteProducts(u.getId());
+        if (favs.isEmpty()) {
+            JPanel empty = LunenComponents.createCardPanel(new BorderLayout(), 24);
+            empty.setPreferredSize(new Dimension(420, 96));
+            JLabel lbl = new JLabel("Henüz favorilerinize eklediğiniz bir ürün yok.");
+            lbl.setFont(LunenTheme.FONT_BODY);
+            lbl.setForeground(LunenTheme.TEXT_SECONDARY);
+            empty.add(lbl, BorderLayout.CENTER);
+            favoritesGrid.add(empty);
+        } else {
+            for (Product p : favs) {
+                LunenProductCard card = new LunenProductCard(
+                        p,
+                        true,
+                        null,
+                        clicked -> {
+                            if (onProductClick != null) onProductClick.accept(clicked);
+                        },
+                        (product, nowFav) -> {
+                            if (!nowFav) {
+                                favoriteDAO.removeFavorite(u.getId(), product.getId());
+                                refreshFavorites();
+                            }
+                        }
+                );
+                favoritesGrid.add(card);
+            }
+        }
+        favoritesGrid.revalidate();
+        favoritesGrid.repaint();
+    }
+
+    // =========================================================================
+    // SEKME 4: SİPARİŞLERİM (Zaman Çizelgesi + İptal Kuralı)
+    // =========================================================================
+    private JPanel buildOrdersTab() {
+        JPanel panel = new JPanel(new BorderLayout(0, 14));
+        panel.setOpaque(false);
+
+        JLabel title = new JLabel("Siparişlerim");
+        title.setFont(LunenTheme.FONT_H2);
+        title.setForeground(LunenTheme.TEXT_PRIMARY);
+
+        ordersListHost = new JPanel(new GridBagLayout());
+        ordersListHost.setOpaque(false);
+
+        panel.add(title, BorderLayout.NORTH);
+        panel.add(ordersListHost, BorderLayout.CENTER);
+        return panel;
+    }
+
+    public void refreshOrders() {
+        ordersListHost.removeAll();
+        User u = SessionManager.getInstance().getCurrentUser();
+        if (u == null) return;
+
+        if (ordersBridge == null) {
+            JPanel infoCard = LunenComponents.createCardPanel(new BorderLayout(), 24);
+            JLabel lbl = new JLabel("Sipariş geçmişi ve canlı durum zaman çizelgesi OrderDAO bağlandığında burada listelenecektir.");
+            lbl.setFont(LunenTheme.FONT_BODY);
+            lbl.setForeground(LunenTheme.TEXT_SECONDARY);
+            infoCard.add(lbl, BorderLayout.CENTER);
+            addRow(ordersListHost, infoCard, 0, 0, 0);
+        } else {
+            List<Order> orders = ordersBridge.getOrdersForUser(u.getId());
+            if (orders == null || orders.isEmpty()) {
+                JPanel emptyCard = LunenComponents.createCardPanel(new BorderLayout(), 24);
+                JLabel lbl = new JLabel("Henüz oluşturulmuş bir siparişiniz bulunmuyor.");
+                lbl.setFont(LunenTheme.FONT_BODY);
+                lbl.setForeground(LunenTheme.TEXT_SECONDARY);
+                emptyCard.add(lbl, BorderLayout.CENTER);
+                addRow(ordersListHost, emptyCard, 0, 0, 0);
+            } else {
+                for (int i = 0; i < orders.size(); i++) {
+                    addRow(ordersListHost, createOrderCard(orders.get(i)), i, 0, 16);
+                }
+            }
+        }
+        ordersListHost.revalidate();
+        ordersListHost.repaint();
+    }
+
+    private JPanel createOrderCard(Order order) {
+        JPanel card = LunenComponents.createCardPanel(new BorderLayout(0, 12), 20);
+
+        // Üst Satır: Sipariş No + Tarih + Durum Rozeti
+        JPanel top = new JPanel(new BorderLayout(10, 0));
+        top.setOpaque(false);
+        JLabel num = new JLabel("Sipariş #" + order.getId() + "  ·  " + (order.getCreatedAt() != null ? order.getCreatedAt() : ""));
+        num.setFont(LunenTheme.FONT_H3);
+        num.setForeground(LunenTheme.TEXT_PRIMARY);
+        top.add(num, BorderLayout.WEST);
+        top.add(LunenComponents.createStatusBadge(order.getStatus()), BorderLayout.EAST);
+
+        // Orta: Kalemler + Adres + Sipariş Notu + Durum Geçmişi
+        JPanel body = new JPanel();
+        body.setOpaque(false);
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+
+        for (OrderItem item : order.getItems()) {
+            String bundleTag = (item.getBundleName() != null && !item.getBundleName().isBlank())
+                    ? "[" + item.getBundleName() + "] " : "";
+            JLabel line = new JLabel(bundleTag + item.getProductName() + " (" + item.getVariantName() + ") × "
+                    + item.getQuantity() + " — " + LunenTheme.formatPrice(item.getLineTotal()));
+            line.setFont(LunenTheme.FONT_BODY);
+            line.setForeground(LunenTheme.TEXT_PRIMARY);
+            line.setAlignmentX(LEFT_ALIGNMENT);
+            body.add(line);
+            body.add(Box.createVerticalStrut(4));
+        }
+
+        body.add(Box.createVerticalStrut(6));
+        JLabel addrLbl = new JLabel("Teslimat (" + (order.getShippingAddressTitle() != null ? order.getShippingAddressTitle() : "Adres")
+                + "): " + order.getShippingAddress());
+        addrLbl.setFont(LunenTheme.FONT_SMALL);
+        addrLbl.setForeground(LunenTheme.TEXT_SECONDARY);
+        addrLbl.setAlignmentX(LEFT_ALIGNMENT);
+        body.add(addrLbl);
+
+        if (order.getOrderNote() != null && !order.getOrderNote().isBlank()) {
+            JLabel noteLbl = new JLabel("Sipariş Notu: " + order.getOrderNote());
+            noteLbl.setFont(LunenTheme.FONT_SMALL);
+            noteLbl.setForeground(LunenTheme.TEXT_SECONDARY);
+            noteLbl.setAlignmentX(LEFT_ALIGNMENT);
+            body.add(Box.createVerticalStrut(3));
+            body.add(noteLbl);
+        }
+
+        List<OrderStatusHistory> history = ordersBridge.getStatusHistory(order.getId());
+        if (history != null && !history.isEmpty()) {
+            body.add(Box.createVerticalStrut(10));
+            JLabel histHead = new JLabel("Durum Zaman Çizelgesi:");
+            histHead.setFont(LunenTheme.FONT_SMALL_BOLD);
+            histHead.setForeground(LunenTheme.TEXT_PRIMARY);
+            histHead.setAlignmentX(LEFT_ALIGNMENT);
+            body.add(histHead);
+            for (OrderStatusHistory h : history) {
+                String statusName = OrderStatus.fromString(h.getNewStatus()).getDisplayName();
+                JLabel hLine = new JLabel("• " + statusName + " (" + h.getChangedAt() + ")");
+                hLine.setFont(LunenTheme.FONT_SMALL);
+                hLine.setForeground(LunenTheme.TEXT_MUTED);
+                hLine.setAlignmentX(LEFT_ALIGNMENT);
+                body.add(hLine);
+            }
+        }
+
+        // Alt Satır: Ödeme + Toplam + Yalnızca CREATED / APPROVED için İptal Butonu
+        JPanel bottom = new JPanel(new BorderLayout(12, 0));
+        bottom.setOpaque(false);
+        bottom.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, LunenTheme.BORDER),
+                BorderFactory.createEmptyBorder(10, 0, 0, 0)
+        ));
+
+        String shippingText = order.getShippingFee() == 0 ? "Ücretsiz Kargo" : ("Kargo: " + LunenTheme.formatPrice(order.getShippingFee()));
+        JLabel totalsLbl = new JLabel(order.getPaymentMethod() + " · " + shippingText + " · Toplam: " + LunenTheme.formatPrice(order.getTotalAmount()));
+        totalsLbl.setFont(LunenTheme.FONT_BODY_BOLD);
+        totalsLbl.setForeground(LunenTheme.PRIMARY);
+        bottom.add(totalsLbl, BorderLayout.WEST);
+
+        boolean canCancel = order.getStatus() == OrderStatus.CREATED || order.getStatus() == OrderStatus.APPROVED;
+        if (canCancel) {
+            JButton cancelBtn = LunenComponents.createDangerButton("Siparişi İptal Et");
+            cancelBtn.addActionListener(e -> {
+                int res = JOptionPane.showConfirmDialog(this,
+                        "Sipariş #" + order.getId() + " iptal edilsin mi? Ürün stokları iade edilecektir.",
+                        "Sipariş İptali", JOptionPane.YES_NO_OPTION);
+                if (res == JOptionPane.YES_OPTION) {
+                    ordersBridge.cancelOrder(order);
+                    refreshOrders();
+                }
+            });
+            bottom.add(cancelBtn, BorderLayout.EAST);
+        }
+
+        card.add(top, BorderLayout.NORTH);
+        card.add(body, BorderLayout.CENTER);
+        card.add(bottom, BorderLayout.SOUTH);
+        return card;
+    }
+
+    private JButton createSmallTextBtn(String text, Color color) {
+        JButton btn = new JButton(text);
+        btn.setFont(LunenTheme.FONT_SMALL_BOLD);
+        btn.setForeground(color);
+        btn.setContentAreaFilled(false);
+        btn.setBorderPainted(false);
+        btn.setFocusPainted(false);
+        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        return btn;
+    }
+
+    private JTextField createInput(String placeholder) {
+        JTextField f = LunenComponents.createTextField(placeholder);
+        f.setPreferredSize(new Dimension(100, 38));
+        f.setMinimumSize(new Dimension(80, 38));
+        return f;
+    }
+
+    private JPasswordField createPassInput(String placeholder) {
+        JPasswordField f = LunenComponents.createPasswordField(placeholder);
+        f.setPreferredSize(new Dimension(100, 38));
+        f.setMinimumSize(new Dimension(80, 38));
+        return f;
+    }
+
+    private JLabel createLabel(String text) {
+        JLabel lbl = new JLabel(text);
+        lbl.setFont(LunenTheme.FONT_SMALL_BOLD);
+        lbl.setForeground(LunenTheme.TEXT_PRIMARY);
+        return lbl;
+    }
+
+    private void addRow(JPanel panel, JComponent comp, int row, int topGap, int bottomGap) {
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.gridy = row;
+        gbc.weightx = 1.0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.NORTHWEST;
+        gbc.insets = new Insets(topGap, 0, bottomGap, 0);
+        panel.add(comp, gbc);
+    }
+
+    private static String escapeHtml(String s) {
+        return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    public LunenFooter getFooter() { return footer; }
+    public void setOrdersBridge(OrdersBridge ordersBridge) { this.ordersBridge = ordersBridge; }
+    public void setOnBack(Runnable onBack) { this.onBack = onBack; }
+    public void setOnLogout(Runnable onLogout) { this.onLogout = onLogout; }
+    public void setOnProductClick(Consumer<Product> onProductClick) { this.onProductClick = onProductClick; }
+    public void setOnProfileNameUpdated(Consumer<String> onProfileNameUpdated) { this.onProfileNameUpdated = onProfileNameUpdated; }
+    public void setOnRequestNewAddress(Runnable onRequestNewAddress) { this.onRequestNewAddress = onRequestNewAddress; }
+    public void setOnRequestEditAddress(Consumer<UserAddress> onRequestEditAddress) { this.onRequestEditAddress = onRequestEditAddress; }
+}

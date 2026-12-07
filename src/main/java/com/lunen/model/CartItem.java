@@ -7,6 +7,7 @@ public class CartItem {
     private int variantId;
     private int quantity;
     private String bundleName; // Normal üründe null, toplama PC'de ör. "Özel PC #1"
+    private int productId;
 
     // Sepet görünümü için JOIN ile dolacak yardımcı alanlar
     private String productName;
@@ -51,4 +52,7 @@ public class CartItem {
 
     public String getImagePath() { return imagePath; }
     public void setImagePath(String imagePath) { this.imagePath = imagePath; }
+
+    public int getProductId() { return productId; }
+    public void setProductId(int productId) { this.productId = productId; }
 }

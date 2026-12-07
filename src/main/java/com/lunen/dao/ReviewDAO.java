@@ -1,0 +1,142 @@
+package com.lunen.dao;
+
+import com.lunen.db.DatabaseConnection;
+import com.lunen.model.ProductReview;
+import com.lunen.security.SessionManager;
+import com.lunen.security.ValidationUtil;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * product_reviews tablosu veri erişim katmanı (Taraf A).
+ * Yalnızca ürünü satın almış (iptal edilmemiş sipariş) müşterilerin değerlendirme yazmasına izin verir.
+ */
+public class ReviewDAO {
+
+    private Connection getConnection() {
+        return DatabaseConnection.getInstance().getConnection();
+    }
+
+    public List<ProductReview> getReviewsByProductId(int productId) {
+        List<ProductReview> list = new ArrayList<>();
+        String sql = "SELECT r.id, r.product_id, r.user_id, u.full_name AS reviewer_name, "
+                   + "r.rating, r.comment, r.created_at "
+                   + "FROM product_reviews r "
+                   + "JOIN users u ON u.id = r.user_id "
+                   + "WHERE r.product_id = ? "
+                   + "ORDER BY r.created_at DESC, r.id DESC";
+        try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
+            ps.setInt(1, productId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ProductReview rev = new ProductReview();
+                    rev.setId(rs.getInt("id"));
+                    rev.setProductId(rs.getInt("product_id"));
+                    rev.setUserId(rs.getInt("user_id"));
+                    rev.setReviewerName(rs.getString("reviewer_name"));
+                    rev.setRating(rs.getInt("rating"));
+                    rev.setComment(rs.getString("comment"));
+                    rev.setCreatedAt(rs.getString("created_at"));
+                    list.add(rev);
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Ürün yorumları yüklenemedi.", e);
+        }
+        return list;
+    }
+
+    public boolean hasPurchasedProduct(int userId, int productId) {
+        String sql = "SELECT 1 "
+                   + "FROM orders o "
+                   + "JOIN order_items oi ON oi.order_id = o.id "
+                   + "JOIN product_variants pv ON pv.id = oi.variant_id "
+                   + "WHERE o.user_id = ? AND pv.product_id = ? AND o.status <> 'CANCELLED' "
+                   + "LIMIT 1";
+        try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            ps.setInt(2, productId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Satın alma geçmişi kontrol edilemedi.", e);
+        }
+    }
+
+    public boolean hasUserReviewed(int userId, int productId) {
+        String sql = "SELECT 1 FROM product_reviews WHERE user_id = ? AND product_id = ? LIMIT 1";
+        try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            ps.setInt(2, productId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Yorum durumu kontrol edilemedi.", e);
+        }
+    }
+
+    public boolean canUserReview(int userId, int productId) {
+        return hasPurchasedProduct(userId, productId) && !hasUserReviewed(userId, productId);
+    }
+
+    public void addReview(int userId, int productId, int rating, String comment) {
+        SessionManager.getInstance().requireCustomer();
+        if (SessionManager.getInstance().getCurrentUser().getId() != userId) {
+            throw new SecurityException("Yalnızca kendi hesabınız adına yorum yazabilirsiniz.");
+        }
+        if (rating < 1 || rating > 5) {
+            throw new IllegalArgumentException("Puan 1 ile 5 arasında olmalıdır.");
+        }
+        if (!ValidationUtil.isNotBlank(comment) || comment.trim().length() < 5) {
+            throw new IllegalArgumentException("Yorumunuz en az 5 karakter olmalıdır.");
+        }
+        if (!hasPurchasedProduct(userId, productId)) {
+            throw new IllegalStateException("Bu ürüne yalnızca ürünü satın almış müşteriler yorum yapabilir.");
+        }
+        if (hasUserReviewed(userId, productId)) {
+            throw new IllegalStateException("Bu ürün için zaten değerlendirme yaptınız.");
+        }
+
+        String sql = "INSERT INTO product_reviews (product_id, user_id, rating, comment) VALUES (?, ?, ?, ?)";
+        try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
+            ps.setInt(1, productId);
+            ps.setInt(2, userId);
+            ps.setInt(3, rating);
+            ps.setString(4, comment.trim());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new RuntimeException("Değerlendirme kaydedilemedi.", e);
+        }
+    }
+
+    public double getAverageRating(int productId) {
+        String sql = "SELECT COALESCE(AVG(rating), 0) FROM product_reviews WHERE product_id = ?";
+        try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
+            ps.setInt(1, productId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getDouble(1) : 0.0;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Ortalama puan hesaplanamadı.", e);
+        }
+    }
+
+    public int getReviewCount(int productId) {
+        String sql = "SELECT COUNT(*) FROM product_reviews WHERE product_id = ?";
+        try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
+            ps.setInt(1, productId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Yorum sayısı alınamadı.", e);
+        }
+    }
+}
