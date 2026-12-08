@@ -24,10 +24,11 @@ public class DatabaseInitializer {
     public static void initialize() {
         Connection conn = DatabaseConnection.getInstance().getConnection();
         try {
-            // 1. 15 tabloluk şemayı oluştur (varsa dokunmaz)
+            // 1. 17 tabloluk şemayı oluştur (varsa dokunmaz)
             executeSqlScript(conn, "/db/schema.sql");
 
-            // 2. Varsayılan Admin ve Müşteri hesaplarını PBKDF2 hash ile ekle
+            // 2. Varsayılan rolleri, ardından Admin ve Müşteri hesaplarını ekle
+            seedDefaultRoles(conn);
             seedDefaultUsers(conn);
 
             // 3. Katalog boşsa başlangıç ürünlerini, örnek adresi ve doğrulanmış yorumları yükle
@@ -75,7 +76,24 @@ public class DatabaseInitializer {
             return rs.next() && rs.getInt(1) == 0;
         }
     }
-
+    private static void seedDefaultRoles(Connection conn) throws SQLException {
+        String sql = "INSERT OR IGNORE INTO roles (code, display_name) VALUES (?, ?)";
+        String[][] roles = {
+                {"CUSTOMER", "Müşteri"},
+                {"EDITOR", "Kampanya Editörü"},
+                {"PRODUCT_MANAGER", "Katalog Yöneticisi"},
+                {"ORDER_OPERATOR", "Sipariş Operatörü"},
+                {"ADMIN", "Sistem Yöneticisi"}
+        };
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            for (String[] role : roles) {
+                ps.setString(1, role[0]);
+                ps.setString(2, role[1]);
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+    }
     private static void seedDefaultUsers(Connection conn) throws SQLException {
         insertUserIfNotExists(
                 conn,

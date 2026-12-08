@@ -67,7 +67,8 @@ public class LunenProductShelf extends JPanel {
         scrollPane.getViewport().setOpaque(false);
         scrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_NEVER);
         scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        scrollPane.setPreferredSize(new Dimension(100, 330));
+        scrollPane.setPreferredSize(new Dimension(100, 342));
+        scrollPane.setMinimumSize(new Dimension(100, 342));
 
         // Normal tekerlek dikey sayfayı kaydırsın; Shift+Tekerlek rafı yatay kaydırsın
         scrollPane.addMouseWheelListener(e -> {

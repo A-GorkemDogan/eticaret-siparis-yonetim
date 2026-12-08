@@ -296,80 +296,105 @@ public final class LunenComponents {
      * Tüm sayfaları pencereli modda %100 akışkan, tam ekranda ise maxWidth (1280px) ortalı tutan
      * ve dikeyde gereksiz uzamayı engelleyen ana sayfa konteyneri.
      */
+    /**
+     * Tüm sayfaları pencereli modda %100 akışkan, tam ekranda ise maxWidth (1280px) ortalı tutan
+     * ve çocuk bileşenleri asla dikeyde ezmeden (preferredSize koruyarak) dizen sayfa konteyneri.
+     */
     public static class ResponsivePageContainer extends JPanel implements Scrollable {
-        private final JPanel innerContent;
+        private final java.util.List<JComponent> sections = new java.util.ArrayList<>();
+        private final java.util.List<Integer> sectionGaps = new java.util.ArrayList<>();
+        private JComponent footerComponent;
         private final int maxWidth;
 
         public ResponsivePageContainer(int maxWidth) {
-            super(new GridBagLayout());
+            super(null);
             this.maxWidth = maxWidth;
             setBackground(LunenTheme.BG_PAGE);
-
-            innerContent = new JPanel(new GridBagLayout());
-            innerContent.setOpaque(false);
-
-            GridBagConstraints gbc = new GridBagConstraints();
-            gbc.gridx = 0;
-            gbc.gridy = 0;
-            gbc.weightx = 1.0;
-            gbc.weighty = 0.0;
-            gbc.fill = GridBagConstraints.HORIZONTAL;
-            gbc.anchor = GridBagConstraints.NORTH;
-            gbc.insets = new Insets(20, 24, 28, 24);
-            add(innerContent, gbc);
-
-            // Alttaki boşluğu emen görünmez dolgu (bileşenlerin dikeyde uzamasını engeller)
-            GridBagConstraints filler = new GridBagConstraints();
-            filler.gridx = 0;
-            filler.gridy = 1;
-            filler.weightx = 1.0;
-            filler.weighty = 1.0;
-            filler.fill = GridBagConstraints.BOTH;
-            JPanel spacer = new JPanel();
-            spacer.setOpaque(false);
-            add(spacer, filler);
         }
 
-        private int rowIndex = 0;
-
         public void addSection(JComponent section, int bottomGap) {
-            GridBagConstraints gbc = new GridBagConstraints();
-            gbc.gridx = 0;
-            gbc.gridy = rowIndex++;
-            gbc.weightx = 1.0;
-            gbc.weighty = 0.0;
-            gbc.fill = GridBagConstraints.HORIZONTAL;
-            gbc.anchor = GridBagConstraints.NORTH;
-            gbc.insets = new Insets(0, 0, bottomGap, 0);
-            innerContent.add(section, gbc);
+            sections.add(section);
+            sectionGaps.add(bottomGap);
+            add(section);
+            revalidate();
+            repaint();
+        }
+
+        public void setFooter(JComponent footer) {
+            if (this.footerComponent != null) {
+                remove(this.footerComponent);
+            }
+            this.footerComponent = footer;
+            if (footer != null) {
+                add(footer);
+            }
+            revalidate();
+            repaint();
+        }
+
+        private int resolveTargetWidth(int containerWidth) {
+            int w = containerWidth > 0 ? containerWidth : maxWidth;
+            int avail = Math.max(320, w - 48);
+            return Math.min(avail, maxWidth);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            int containerW = getWidth();
+            if (containerW <= 0 && getParent() != null) {
+                containerW = getParent().getWidth();
+            }
+            int contentW = resolveTargetWidth(containerW);
+            int totalH = 20; // Üst boşluk
+
+            for (int i = 0; i < sections.size(); i++) {
+                JComponent sec = sections.get(i);
+                if (!sec.isVisible()) continue;
+                int h = computeSectionHeight(sec, contentW);
+                totalH += h + sectionGaps.get(i);
+            }
+
+            if (footerComponent != null && footerComponent.isVisible()) {
+                totalH += 24 + footerComponent.getPreferredSize().height;
+            } else {
+                totalH += 24;
+            }
+
+            int viewportH = (getParent() != null) ? getParent().getHeight() : 0;
+            return new Dimension(Math.max(containerW, 360), Math.max(totalH, viewportH));
         }
 
         @Override
         public void doLayout() {
-            int avail = getWidth() - 48;
-            int targetW = Math.max(320, Math.min(avail, maxWidth));
-            int sidePad = Math.max(20, (getWidth() - targetW) / 2);
-            GridBagLayout layout = (GridBagLayout) getLayout();
-            GridBagConstraints gbc = layout.getConstraints(innerContent);
-            if (gbc.insets.left != sidePad || gbc.insets.right != sidePad) {
-                gbc.insets = new Insets(20, sidePad, 28, sidePad);
-                layout.setConstraints(innerContent, gbc);
+            int containerW = getWidth();
+            int containerH = getHeight();
+            int contentW = resolveTargetWidth(containerW);
+            int sidePad = Math.max(20, (containerW - contentW) / 2);
+
+            int y = 20;
+            for (int i = 0; i < sections.size(); i++) {
+                JComponent sec = sections.get(i);
+                if (!sec.isVisible()) continue;
+                int h = computeSectionHeight(sec, contentW);
+                sec.setBounds(sidePad, y, contentW, h);
+                sec.doLayout();
+                y += h + sectionGaps.get(i);
             }
-            super.doLayout();
+
+            if (footerComponent != null && footerComponent.isVisible()) {
+                int footerH = footerComponent.getPreferredSize().height;
+                int footerY = Math.max(y + 24, containerH - footerH);
+                footerComponent.setBounds(0, footerY, containerW, footerH);
+                footerComponent.doLayout();
+            }
         }
 
-        public void setFooter(JComponent footer) {
-            GridBagConstraints fgbc = new GridBagConstraints();
-            fgbc.gridx = 0;
-            fgbc.gridy = 2;
-            fgbc.weightx = 1.0;
-            fgbc.weighty = 0.0;
-            fgbc.fill = GridBagConstraints.HORIZONTAL;
-            fgbc.anchor = GridBagConstraints.SOUTH;
-            fgbc.insets = new Insets(24, 0, 0, 0);
-            add(footer, fgbc);
-            revalidate();
-            repaint();
+        private int computeSectionHeight(JComponent sec, int targetWidth) {
+            if (sec.getWidth() != targetWidth) {
+                sec.setSize(targetWidth, Math.max(sec.getHeight(), 1));
+            }
+            Dimension pref = sec.getPreferredSize();
+            return Math.max(pref.height, sec.getMinimumSize().height);
         }
 
         @Override
@@ -379,12 +404,12 @@ public final class LunenComponents {
 
         @Override
         public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
-            return 22;
+            return 28;
         }
 
         @Override
         public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
-            return 100;
+            return 120;
         }
 
         @Override

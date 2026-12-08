@@ -50,3 +50,8 @@ Thumbs.db
 # Yerel SQLite veritabanı (binary çakışmayı önlemek için)
 *.db
 *.sqlite
+
+# Yerel AI kuralları ve dokümanları (GitHub'a gönderilmez)
+.agent/
+GEMINI.md
+lunen_tum_kodlar.txt

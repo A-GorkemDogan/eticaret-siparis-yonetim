@@ -41,7 +41,8 @@ public class LunenCategoryStrip extends JPanel {
     public LunenCategoryStrip() {
         super(new BorderLayout(8, 0));
         setOpaque(false);
-        setPreferredSize(new Dimension(100, 142));
+        setPreferredSize(new Dimension(100, 148));
+        setMinimumSize(new Dimension(100, 148));
 
         trackPanel = new CenteringTrackPanel();
         scrollPane = new JScrollPane(trackPanel);

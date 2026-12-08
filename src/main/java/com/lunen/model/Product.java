@@ -12,6 +12,7 @@ public class Product {
     private boolean active = true;
     private String pcPartType;
     private String createdAt;
+    private Integer createdBy; 
 
     // Vitrin ve detay ekranı için JOIN ile hesaplanan yardımcı alanlar
     private double minPrice;
@@ -59,6 +60,9 @@ public class Product {
 
     public int getReviewCount() { return reviewCount; }
     public void setReviewCount(int reviewCount) { this.reviewCount = reviewCount; }
+
+    public Integer getCreatedBy() { return createdBy; }
+    public void setCreatedBy(Integer createdBy) { this.createdBy = createdBy; }
 
     @Override
     public String toString() {

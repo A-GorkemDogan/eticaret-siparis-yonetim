@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.awt.CardLayout;
 
 /**
  * Tüm müşteri sayfalarında ortak duran responsive LUNEN üst çubuğu:
@@ -56,6 +57,11 @@ public class LunenHeader extends JPanel {
 
     private final JPopupMenu categoriesPopup;
     private final JPopupMenu brandsPopup;
+
+    private final CardLayout authSlotLayout = new CardLayout();
+    private final JPanel authSlot = new JPanel(authSlotLayout);
+    private final JButton loginBtn;
+    private Runnable onLoginClick;
 
     private List<Category> currentCategories = new ArrayList<>();
     private List<String> currentBrands = new ArrayList<>();
@@ -150,15 +156,61 @@ public class LunenHeader extends JPanel {
             if (onProfileClick != null) onProfileClick.run();
         });
 
+        loginBtn = new JButton("Giriş Yap") {
+            private boolean hover = false;
+
+            {
+                addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
+                    @Override public void mouseExited(java.awt.event.MouseEvent e) { hover = false; repaint(); }
+                });
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(hover ? LunenTheme.ACCENT.darker() : LunenTheme.ACCENT);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        loginBtn.setFont(LunenTheme.FONT_SMALL_BOLD);
+        loginBtn.setForeground(Color.WHITE);
+        loginBtn.setOpaque(false);
+        loginBtn.setContentAreaFilled(false);
+        loginBtn.setBorderPainted(false);
+        loginBtn.setFocusPainted(false);
+        loginBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        loginBtn.setPreferredSize(new Dimension(96, 36));
+        loginBtn.addActionListener(e -> {
+            if (onLoginClick != null) onLoginClick.run();
+        });
+
+        authSlot.setOpaque(false);
+        authSlot.add(profileBtn, "PROFILE");
+        authSlot.add(loginBtn, "LOGIN");
+
         rightGroup.add(searchField);
         rightGroup.add(Box.createHorizontalStrut(10));
         rightGroup.add(cartCapsule);
         rightGroup.add(Box.createHorizontalStrut(10));
-        rightGroup.add(profileBtn);
+        rightGroup.add(authSlot);
 
         add(brandBtn);
         add(navPanel);
         add(rightGroup);
+    }
+
+    public void setGuestMode(boolean guest) {
+        authSlotLayout.show(authSlot, guest ? "LOGIN" : "PROFILE");
+        authSlot.revalidate();
+        authSlot.repaint();
+    }
+
+    public void setOnLoginClick(Runnable onLoginClick) {
+        this.onLoginClick = onLoginClick;
     }
 
     /**

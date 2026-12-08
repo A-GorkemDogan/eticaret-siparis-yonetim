@@ -1,31 +1,39 @@
 package com.lunen.security;
 
+import com.lunen.model.Admin;
+import com.lunen.model.Customer;
+import com.lunen.model.GuestUser;
 import com.lunen.model.User;
+import com.lunen.patterns.factory.UserFactory;
 
 /**
- * Singleton Tasarım Deseni:
- * Uygulama boyunca oturum açmış aktif kullanıcıyı tutar ve rol/yetki doğrulaması yapar.
+ * Singleton oturum ve yetki yöneticisi.
  */
-public class SessionManager {
+public final class SessionManager {
 
-    private static SessionManager instance;
+    private static volatile SessionManager instance;
     private User currentUser;
 
     private SessionManager() {
     }
 
-    public static synchronized SessionManager getInstance() {
+    public static SessionManager getInstance() {
         if (instance == null) {
-            instance = new SessionManager();
+            synchronized (SessionManager.class) {
+                if (instance == null) {
+                    instance = new SessionManager();
+                }
+            }
         }
         return instance;
     }
 
     public void login(User user) {
-        if (user == null) {
-            throw new IllegalArgumentException("Oturum açılacak kullanıcı boş olamaz.");
-        }
         this.currentUser = user;
+    }
+
+    public void loginAsGuest() {
+        this.currentUser = UserFactory.createGuest();
     }
 
     public void logout() {
@@ -36,35 +44,55 @@ public class SessionManager {
         return currentUser;
     }
 
-    public boolean isLoggedIn() {
-        return currentUser != null;
+    public boolean isGuest() {
+        return currentUser instanceof GuestUser;
     }
 
-    public boolean isAdmin() {
-        return currentUser != null && currentUser.canAccessAdminPanel();
+    /** Misafir oturumu gerçek bir kayıtlı giriş sayılmaz. */
+    public boolean isLoggedIn() {
+        return currentUser != null && !currentUser.isGuest();
     }
 
     public boolean isCustomer() {
-        return currentUser != null && "CUSTOMER".equals(currentUser.getRoleName());
+        return isLoggedIn() && currentUser instanceof Customer;
+    }
+
+    public boolean isAdmin() {
+        return isLoggedIn() && currentUser instanceof Admin;
+    }
+
+    public boolean isStaff() {
+        return isLoggedIn() && currentUser.canAccessAdminPanel();
+    }
+
+    public boolean hasPermission(Permission permission) {
+        return currentUser != null && currentUser.hasPermission(permission);
     }
 
     public void requireLoggedIn() {
         if (!isLoggedIn()) {
-            throw new SecurityException("Bu işlem için önce oturum açmalısınız.");
+            throw new SecurityException("Bu işlem için giriş yapmanız gerekiyor.");
+        }
+    }
+
+    public void requireCustomer() {
+        requireLoggedIn();
+        if (!hasPermission(Permission.SHOP_AND_INTERACT)) {
+            throw new SecurityException("Bu işlem yalnızca müşteri hesaplarına açıktır.");
         }
     }
 
     public void requireAdmin() {
         requireLoggedIn();
         if (!isAdmin()) {
-            throw new SecurityException("Bu işlem yalnızca yönetici (ADMIN) yetkisiyle yapılabilir.");
+            throw new SecurityException("Bu işlem için sistem yöneticisi yetkisi gerekiyor.");
         }
     }
 
-    public void requireCustomer() {
+    public void requirePermission(Permission permission) {
         requireLoggedIn();
-        if (!isCustomer()) {
-            throw new SecurityException("Bu işlem yalnızca müşteri (CUSTOMER) hesabı ile yapılabilir.");
+        if (!hasPermission(permission)) {
+            throw new SecurityException("Bu işlem için yetkiniz bulunmuyor (" + permission.name() + ").");
         }
     }
 }

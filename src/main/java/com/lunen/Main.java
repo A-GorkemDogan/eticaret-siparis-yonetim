@@ -12,8 +12,9 @@ import com.lunen.model.ProductOption;
 import com.lunen.model.ProductOptionValue;
 import com.lunen.model.ProductVariant;
 import com.lunen.model.User;
+import com.lunen.security.Permission;
 import com.lunen.security.SessionManager;
-import com.lunen.ui.auth.LoginFrame;
+import com.lunen.ui.auth.LoginPanel;
 import com.lunen.ui.customer.AccountPanel;
 import com.lunen.ui.customer.AddressFormPanel;
 import com.lunen.ui.customer.CartPanel;
@@ -35,11 +36,15 @@ import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 public class Main {
@@ -47,41 +52,20 @@ public class Main {
     public static void main(String[] args) {
         LunenTheme.apply();
         DatabaseInitializer.initialize();
-        SwingUtilities.invokeLater(Main::openLogin);
-    }
-
-    private static void openLogin() {
-        LoginFrame loginFrame = new LoginFrame(user -> {
-            if (user.canAccessAdminPanel()) {
-                JOptionPane.showMessageDialog(
-                        null,
-                        "Yönetici girişi başarılı: " + user.getFullName()
-                                + "\n(Taraf B AdminMainFrame eklediğinde doğrudan admin paneline yönlenecek.)",
-                        "LUNEN — Yönetici Oturumu",
-                        JOptionPane.INFORMATION_MESSAGE
-                );
-                SessionManager.getInstance().logout();
-                openLogin();
-            } else {
-                openCustomerShell(user);
-            }
+        SwingUtilities.invokeLater(() -> {
+            SessionManager.getInstance().loginAsGuest();
+            openAppShell();
         });
-        loginFrame.setVisible(true);
     }
 
-    /**
-     * Taraf A'nın tüm ekranlarını tek pencere (CardLayout) içinde gerçek SQLite veritabanıyla çalıştıran kabuk.
-     * Perşembe günü Taraf B'nin CategoryDAO / ProductDAO / OrderDAO sınıfları geldiğinde
-     * bu kabuğun yerini gerçek CustomerMainFrame alacaktır.
-     */
-    private static void openCustomerShell(User user) {
+    private static void openAppShell() {
         UserDAO userDAO = new UserDAO();
         CartDAO cartDAO = new CartDAO();
         AddressDAO addressDAO = new AddressDAO();
         FavoriteDAO favoriteDAO = new FavoriteDAO();
         ReviewDAO reviewDAO = new ReviewDAO();
 
-        JFrame frame = new JFrame("LUNEN — Müşteri Uygulaması");
+        JFrame frame = new JFrame("LUNEN — Oyuncu Ekipmanları & PC Mağazası");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setMinimumSize(new Dimension(820, 620));
         frame.setSize(1280, 820);
@@ -91,10 +75,13 @@ public class Main {
         CardLayout pageCards = new CardLayout();
         JPanel pageHost = new JPanel(pageCards);
 
+        Deque<String> navHistory = new ArrayDeque<>();
+        final String[] currentPage = {"HOME"};
+        final String[] pendingAfterAuth = {null};
+        final Product[] lastViewedProduct = {null};
+
         // 1. Ortak Header
         LunenHeader header = new LunenHeader();
-        header.setUserTooltip(user.getFullName());
-        header.setCartCount(cartDAO.getTotalItemCount(user.getId()));
         header.setCategories(demoCategories());
         header.setBrands(List.of(
                 "8BitDo", "AMD", "ASUS", "Corsair", "G.Skill",
@@ -102,34 +89,118 @@ public class Main {
                 "NZXT", "Samsung", "Wraith"
         ));
 
-        // 2. Ekran Panelleri
+        // 2. Tek Pencere İçindeki Tüm Paneller
+        JPanel homeSlot = new JPanel(new BorderLayout());
+        LunenFooter homeFooter = new LunenFooter();
+        LoginPanel loginPanel = new LoginPanel(userDAO);
         ProductDetailPanel detailPanel = new ProductDetailPanel(cartDAO, favoriteDAO, reviewDAO);
         CartPanel cartPanel = new CartPanel(cartDAO, addressDAO);
         AddressFormPanel addressFormPanel = new AddressFormPanel(addressDAO);
         CheckoutPanel checkoutPanel = new CheckoutPanel();
         AccountPanel accountPanel = new AccountPanel(userDAO, addressDAO, favoriteDAO);
 
-        final String[] addressReturnTarget = {"CART"};
+        Map<Integer, Product> seedCatalog = buildSeedCatalog(reviewDAO);
 
-        // 3. Ortak Navigasyon Aksiyonları
+        Runnable syncHeaderWithSession = () -> {
+            SessionManager sm = SessionManager.getInstance();
+            if (!sm.isLoggedIn()) {
+                header.setGuestMode(true);
+                header.setCartCount(0);
+            } else {
+                User active = sm.getCurrentUser();
+                header.setGuestMode(false);
+                header.setUserTooltip(active.getFullName() + " (" + active.getRoleDisplayName() + ")");
+                int count = active.hasPermission(Permission.SHOP_AND_INTERACT)
+                        ? cartDAO.getTotalItemCount(active.getId())
+                        : 0;
+                header.setCartCount(count);
+            }
+        };
+
+        BiConsumer<String, Boolean> navigateTo = (target, pushCurrent) -> {
+            if (pushCurrent && !target.equals(currentPage[0])) {
+                navHistory.push(currentPage[0]);
+            }
+            if ("CART".equals(target)) {
+                cartPanel.refreshData();
+            } else if ("ACCOUNT".equals(target)) {
+                accountPanel.refreshAll();
+            } else if ("DETAIL".equals(target) && lastViewedProduct[0] != null) {
+                Product p = lastViewedProduct[0];
+                detailPanel.loadProduct(p, demoOptionsFor(p.getId()), demoVariantsFor(p.getId()));
+            }
+            syncHeaderWithSession.run();
+            currentPage[0] = target;
+            pageCards.show(pageHost, target);
+        };
+
+        Runnable goBack = () -> {
+            String prev = navHistory.isEmpty() ? "HOME" : navHistory.pop();
+            navigateTo.accept(prev, false);
+        };
+
+        BiConsumer<String, String> openAuth = (infoMsg, afterTarget) -> {
+            pendingAfterAuth[0] = afterTarget;
+            String backLabel = switch (currentPage[0]) {
+                case "DETAIL" -> "Ürüne Dön";
+                default -> "Mağazaya Dön";
+            };
+            loginPanel.prepareForOpen(infoMsg, backLabel);
+            navigateTo.accept("AUTH", true);
+        };
+
         Runnable showHome = () -> {
-            header.setCartCount(cartDAO.getTotalItemCount(user.getId()));
-            pageCards.show(pageHost, "HOME");
+            navHistory.clear();
+            navigateTo.accept("HOME", false);
         };
 
         Runnable showCart = () -> {
-            cartPanel.refreshData();
-            pageCards.show(pageHost, "CART");
+            SessionManager sm = SessionManager.getInstance();
+            if (!sm.isLoggedIn()) {
+                openAuth.accept("Sepetinizi görüntülemek için giriş yapmanız gerekiyor.", "CART");
+                return;
+            }
+            if (!sm.hasPermission(Permission.SHOP_AND_INTERACT)) {
+                JOptionPane.showMessageDialog(frame, "Sepet yalnızca müşteri hesaplarına açıktır.");
+                return;
+            }
+            navigateTo.accept("CART", true);
         };
 
         Runnable showAccount = () -> {
-            accountPanel.refreshAll();
-            pageCards.show(pageHost, "ACCOUNT");
+            SessionManager sm = SessionManager.getInstance();
+            if (!sm.isLoggedIn()) {
+                openAuth.accept("Hesabınıza erişmek için giriş yapmanız gerekiyor.", "ACCOUNT");
+                return;
+            }
+            if (sm.isStaff()) {
+                User staff = sm.getCurrentUser();
+                int choice = JOptionPane.showOptionDialog(
+                        frame,
+                        "Aktif Personel Oturumu: " + staff.getFullName()
+                                + "\nRol: " + staff.getRoleDisplayName()
+                                + "\nYetkiler: " + staff.getPermissions()
+                                + "\n\n(Yönetim sekmeleri sonraki adımda tek pencereye eklenecek.)",
+                        "LUNEN — Personel Oturumu",
+                        JOptionPane.YES_NO_OPTION,
+                        JOptionPane.INFORMATION_MESSAGE,
+                        null,
+                        new Object[]{"Mağazada Kal", "Çıkış Yap (Misafire Dön)"},
+                        "Mağazada Kal"
+                );
+                if (choice == 1) {
+                    SessionManager.getInstance().loginAsGuest();
+                    syncHeaderWithSession.run();
+                    showHome.run();
+                }
+                return;
+            }
+            navigateTo.accept("ACCOUNT", true);
         };
 
         Runnable showPcBuilder = () -> JOptionPane.showMessageDialog(
                 frame,
-                "Kendi PC'ni Topla ekranı (CustomPCPanel) sıradaki adımda tek pencereye eklenecek.",
+                "Kendi PC'ni Topla ekranı (CustomPCPanel) bir sonraki adımda tek pencereye eklenecek.",
                 "LUNEN — PC Toplama",
                 JOptionPane.INFORMATION_MESSAGE
         );
@@ -142,122 +213,155 @@ public class Main {
         );
 
         Consumer<Product> openProductDetail = product -> {
+            if (product == null) return;
+            lastViewedProduct[0] = product;
+            String backLabel = switch (currentPage[0]) {
+                case "CART" -> "Sepete Dön";
+                case "ACCOUNT" -> "Hesabıma Dön";
+                default -> "Ana Sayfaya Dön";
+            };
+            detailPanel.setBackButtonText(backLabel);
             detailPanel.loadProduct(product, demoOptionsFor(product.getId()), demoVariantsFor(product.getId()));
-            pageCards.show(pageHost, "DETAIL");
+            navigateTo.accept("DETAIL", true);
         };
 
-        // 4. Ana Sayfa
-        LunenFooter homeFooter = new LunenFooter();
-        JPanel homeView = buildHomeView(user, favoriteDAO, reviewDAO, openProductDetail, showPcBuilder, homeFooter);
+        Runnable[] rebuildHomeRef = new Runnable[1];
+        rebuildHomeRef[0] = () -> {
+            homeSlot.removeAll();
+            homeSlot.add(
+                    buildHomeView(frame, favoriteDAO, seedCatalog, openProductDetail, showPcBuilder,
+                            msg -> {
+                                openAuth.accept(msg, null);
+                                rebuildHomeRef[0].run();
+                            },
+                            homeFooter),
+                    BorderLayout.CENTER
+            );
+            homeSlot.revalidate();
+            homeSlot.repaint();
+        };
 
-        // 5. Header Bağlantıları
+        // 3. LoginPanel Bağlantıları
+        loginPanel.setOnBack(goBack);
+        loginPanel.setOnAuthSuccess(loggedInUser -> {
+            syncHeaderWithSession.run();
+            rebuildHomeRef[0].run();
+
+            if (loggedInUser.canAccessAdminPanel()) {
+                JOptionPane.showMessageDialog(
+                        frame,
+                        "Hoş geldiniz, " + loggedInUser.getFullName()
+                                + "\nRol: " + loggedInUser.getRoleDisplayName()
+                                + "\nYetkiler: " + loggedInUser.getPermissions(),
+                        "LUNEN — Personel Girişi",
+                        JOptionPane.INFORMATION_MESSAGE
+                );
+                pendingAfterAuth[0] = null;
+                showHome.run();
+                return;
+            }
+
+            if (pendingAfterAuth[0] != null) {
+                String target = pendingAfterAuth[0];
+                pendingAfterAuth[0] = null;
+                navigateTo.accept(target, false);
+            } else {
+                goBack.run();
+            }
+        });
+
+        // 4. Header Bağlantıları
         header.setOnHomeClick(showHome);
         header.setOnCartClick(showCart);
         header.setOnProfileClick(showAccount);
+        header.setOnLoginClick(() -> openAuth.accept(null, null));
         header.setOnPcBuilderClick(showPcBuilder);
         header.setOnContactClick(showContact);
-        header.setOnCategorySelect(cat -> JOptionPane.showMessageDialog(frame, "Kategori filtresi (ProductDAO sonrası): " + cat.getName()));
-        header.setOnBrandSelect(brand -> JOptionPane.showMessageDialog(frame, "Marka filtresi (ProductDAO sonrası): " + brand));
+        header.setOnCategorySelect(cat -> JOptionPane.showMessageDialog(frame, "Kategori sayfası (ProductDAO sonrası): " + cat.getName()));
+        header.setOnBrandSelect(brand -> JOptionPane.showMessageDialog(frame, "Marka ürünleri (ProductDAO sonrası): " + brand));
         header.setOnSearch(query -> JOptionPane.showMessageDialog(frame, "Arama sorgusu (ProductDAO sonrası): " + query));
 
-        // 6. Ürün Detay Bağlantıları
-        detailPanel.setOnBack(showHome);
+        // 5. Ürün Detay Bağlantıları
+        detailPanel.setOnBack(goBack);
         detailPanel.setOnCartCountChanged(header::setCartCount);
+        detailPanel.setOnFavoriteChanged(rebuildHomeRef[0]);
+        detailPanel.setOnAuthRequired(msg -> openAuth.accept(msg, null));
 
-        // 7. Sepet & Tek Pencerede Adres Ekleme/Düzenleme Bağlantıları
-        cartPanel.setOnBack(showHome);
+        // 6. Sepet & Adres Formu Bağlantıları
+        cartPanel.setOnBack(goBack);
         cartPanel.setOnCartCountChanged(header::setCartCount);
-        cartPanel.setOnRequestNewAddress(() -> {
-            addressReturnTarget[0] = "CART";
-            addressFormPanel.loadForCreate("Sepete Dön");
-            pageCards.show(pageHost, "ADDRESS_FORM");
-        });
-        cartPanel.setOnRequestEditAddress(addr -> {
-            addressReturnTarget[0] = "CART";
-            addressFormPanel.loadForEdit(addr, "Sepete Dön");
-            pageCards.show(pageHost, "ADDRESS_FORM");
-        });
-        cartPanel.setOnProceedToCheckout((address, note) -> {
-            checkoutPanel.loadCheckout(address, note, cartDAO.getCartItems(user.getId()));
-            pageCards.show(pageHost, "CHECKOUT");
-        });
         cartPanel.setOnProductClick(productId -> {
-            Product target = switch (productId) {
-                case 1 -> createSeedProduct(1, "Wraith", "Wraith W1 Wireless Mouse",
-                        "54g ultra hafif kablosuz e-spor faresi, 8000Hz polling rate desteği.",
-                        3699.00, "images/mouse_w1_black.png", reviewDAO);
-                case 2 -> createSeedProduct(2, "LUNEN", "Lunen Aim Pro Mousepad",
-                        "Pürüzsüz hibrit dokuma yüzey, dikişli düşük profil kenar.",
-                        849.00, "images/mousepad_black.png", reviewDAO);
-                case 3 -> createSeedProduct(3, "LUNEN", "Lunen K65 HE Manyetik Klavye",
-                        "%65 kompakt düzen, Rapid Trigger destekli Hall Effect manyetik switch.",
-                        4499.00, "images/keyboard_k65.png", reviewDAO);
-                default -> null;
-            };
+            Product target = seedCatalog.get(productId);
             if (target != null) {
                 openProductDetail.accept(target);
             }
         });
-
-        // 8. Adres Formu Dönüş Bağlantıları
-        addressFormPanel.setOnCancel(() -> {
-            if ("ACCOUNT".equals(addressReturnTarget[0])) {
-                accountPanel.selectTab(AccountPanel.TAB_ADDRESSES);
-                pageCards.show(pageHost, "ACCOUNT");
-            } else {
-                cartPanel.refreshData();
-                pageCards.show(pageHost, "CART");
-            }
+        cartPanel.setOnRequestNewAddress(() -> {
+            addressFormPanel.loadForCreate("Sepete Dön");
+            navigateTo.accept("ADDRESS_FORM", true);
         });
+        cartPanel.setOnRequestEditAddress(addr -> {
+            addressFormPanel.loadForEdit(addr, "Sepete Dön");
+            navigateTo.accept("ADDRESS_FORM", true);
+        });
+        cartPanel.setOnProceedToCheckout((address, note) -> {
+            User active = SessionManager.getInstance().getCurrentUser();
+            checkoutPanel.loadCheckout(address, note, cartDAO.getCartItems(active.getId()));
+            navigateTo.accept("CHECKOUT", true);
+        });
+
+        addressFormPanel.setOnCancel(goBack);
         addressFormPanel.setOnSaved(savedAddr -> {
-            if ("ACCOUNT".equals(addressReturnTarget[0])) {
+            String prev = navHistory.isEmpty() ? "CART" : navHistory.pop();
+            if ("ACCOUNT".equals(prev)) {
                 accountPanel.selectTab(AccountPanel.TAB_ADDRESSES);
+                currentPage[0] = "ACCOUNT";
                 pageCards.show(pageHost, "ACCOUNT");
             } else {
                 cartPanel.refreshData(savedAddr.getId());
+                currentPage[0] = "CART";
                 pageCards.show(pageHost, "CART");
             }
         });
 
-        // 9. Ödeme Bağlantıları
-        checkoutPanel.setOnBackToCart(showCart);
+        // 7. Ödeme Bağlantıları
+        checkoutPanel.setOnBackToCart(goBack);
         checkoutPanel.setOnCheckoutSubmit((payment, address, note, items, sub, ship, grand) -> {
             JOptionPane.showMessageDialog(
                     frame,
                     "Ödeme doğrulaması başarılı!\nYöntem: " + payment.getMethodName()
                             + "\nReferans: " + payment.getPaymentReference()
                             + "\nTeslimat: " + address.getTitle()
-                            + "\nToplam: " + LunenTheme.formatPrice(grand)
-                            + "\n\n(Perşembe günü OrderDAO + Observer gelince CheckoutFacade siparişi kaydedip stok düşecek.)",
+                            + "\nToplam: " + LunenTheme.formatPrice(grand),
                     "LUNEN — Ödeme Testi",
                     JOptionPane.INFORMATION_MESSAGE
             );
             showHome.run();
         });
 
-        // 10. Hesabım Bağlantıları
-        accountPanel.setOnBack(showHome);
+        // 8. Hesabım Bağlantıları
+        accountPanel.setOnBack(goBack);
         accountPanel.setOnProductClick(openProductDetail);
-        accountPanel.setOnProfileNameUpdated(header::setUserTooltip);
+        accountPanel.setOnProfileNameUpdated(newName -> syncHeaderWithSession.run());
         accountPanel.setOnRequestNewAddress(() -> {
-            addressReturnTarget[0] = "ACCOUNT";
             addressFormPanel.loadForCreate("Adreslerime Dön");
-            pageCards.show(pageHost, "ADDRESS_FORM");
+            navigateTo.accept("ADDRESS_FORM", true);
         });
         accountPanel.setOnRequestEditAddress(addr -> {
-            addressReturnTarget[0] = "ACCOUNT";
             addressFormPanel.loadForEdit(addr, "Adreslerime Dön");
-            pageCards.show(pageHost, "ADDRESS_FORM");
+            navigateTo.accept("ADDRESS_FORM", true);
         });
         accountPanel.setOnLogout(() -> {
-            SessionManager.getInstance().logout();
-            frame.dispose();
-            openLogin();
+            SessionManager.getInstance().loginAsGuest();
+            syncHeaderWithSession.run();
+            rebuildHomeRef[0].run();
+            showHome.run();
         });
 
-        // 11. Tüm Sayfalardaki Footer Linklerini Tek Seferde Bağla
+        // 9. Tüm Footer Linkleri
         for (LunenFooter f : List.of(
                 homeFooter,
+                loginPanel.getFooter(),
                 detailPanel.getFooter(),
                 cartPanel.getFooter(),
                 addressFormPanel.getFooter(),
@@ -271,8 +375,12 @@ public class Main {
             f.setOnContactClick(showContact);
         }
 
-        // 12. Sayfaları CardLayout'a Ekle
-        pageHost.add(homeView, "HOME");
+        // 10. Başlat
+        rebuildHomeRef[0].run();
+        syncHeaderWithSession.run();
+
+        pageHost.add(homeSlot, "HOME");
+        pageHost.add(loginPanel, "AUTH");
         pageHost.add(detailPanel, "DETAIL");
         pageHost.add(cartPanel, "CART");
         pageHost.add(addressFormPanel, "ADDRESS_FORM");
@@ -284,8 +392,10 @@ public class Main {
         frame.setVisible(true);
     }
 
-    private static JPanel buildHomeView(User user, FavoriteDAO favoriteDAO, ReviewDAO reviewDAO,
-                                        Consumer<Product> openDetail, Runnable openPcBuilder, LunenFooter footer) {
+    private static JPanel buildHomeView(JFrame frame, FavoriteDAO favoriteDAO,
+                                        Map<Integer, Product> catalog,
+                                        Consumer<Product> openDetail, Runnable openPcBuilder,
+                                        Consumer<String> onAuthRequired, LunenFooter footer) {
         LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
 
         LunenHeroBanner hero = new LunenHeroBanner();
@@ -300,7 +410,7 @@ public class Main {
                         "WRAITH W1 WIRELESS SERİSİ",
                         "54g ultra hafif gövde ve 8000Hz polling rate ile rekabette öne geç.",
                         "images/banner_mouse.png",
-                        null
+                        () -> openDetail.accept(catalog.get(1))
                 ),
                 new LunenHeroBanner.HeroSlide(
                         "1.500 TL ÜZERİ ÜCRETSİZ KARGO",
@@ -313,35 +423,102 @@ public class Main {
 
         LunenCategoryStrip catStrip = new LunenCategoryStrip();
         catStrip.setCategories(demoCategories());
+        catStrip.setOnCategorySelect(cat -> JOptionPane.showMessageDialog(frame, "Kategori sayfası (ProductDAO sonrası): " + cat.getName()));
         page.addSection(catStrip, 26);
 
-        // seed.sql'deki gerçek ID'lerle (1, 2, 3) kartlar -> Sepet, Favori ve Yorumlar lunen.db'ye gerçek yazılır
-        Set<Integer> favIds = favoriteDAO.getFavoriteProductIds(user.getId());
-        List<Product> seededPreview = List.of(
-                createSeedProduct(1, "Wraith", "Wraith W1 Wireless Mouse", "54g ultra hafif kablosuz e-spor faresi, 8000Hz polling rate desteği.", 3699.00, "images/mouse_w1_black.png", reviewDAO),
-                createSeedProduct(2, "LUNEN", "Lunen Aim Pro Mousepad", "Pürüzsüz hibrit dokuma yüzey, dikişli düşük profil kenar.", 849.00, "images/mousepad_black.png", reviewDAO),
-                createSeedProduct(3, "LUNEN", "Lunen K65 HE Manyetik Klavye", "%65 kompakt düzen, Rapid Trigger destekli Hall Effect manyetik switch.", 4499.00, "images/keyboard_k65.png", reviewDAO)
-        );
+        SessionManager sm = SessionManager.getInstance();
+        Set<Integer> favIds = (sm.isLoggedIn() && sm.hasPermission(Permission.SHOP_AND_INTERACT))
+                ? favoriteDAO.getFavoriteProductIds(sm.getCurrentUser().getId())
+                : Collections.emptySet();
 
-        LunenProductShelf shelf = new LunenProductShelf("En Yeni Ürünler (Canlı DB Testi)", null, null);
-        List<LunenProductCard> cards = new ArrayList<>();
-        for (Product p : seededPreview) {
-            cards.add(new LunenProductCard(
-                    p,
-                    favIds.contains(p.getId()),
-                    p.getId() == 3 ? 4 : null,
-                    openDetail,
-                    (prod, nowFav) -> favoriteDAO.toggleFavorite(user.getId(), prod.getId())
-            ));
+        LunenProductShelf newestShelf = new LunenProductShelf("En Yeni Ürünler", null, null);
+        newestShelf.setCards(buildCards(frame, favoriteDAO, favIds, openDetail, onAuthRequired, List.of(
+                catalog.get(20), catalog.get(19), catalog.get(3),
+                catalog.get(6), catalog.get(1), catalog.get(2)
+        )));
+        page.addSection(newestShelf, 28);
+
+        LunenProductShelf recommendedShelf = new LunenProductShelf("Sizin İçin Önerilenler", null, null);
+        recommendedShelf.setCards(buildCards(frame, favoriteDAO, favIds, openDetail, onAuthRequired, List.of(
+                catalog.get(1), catalog.get(3), catalog.get(4),
+                catalog.get(5), catalog.get(19), catalog.get(20)
+        )));
+        page.addSection(recommendedShelf, 30);
+
+        Map<String, List<Product>> shelvesByCategory = new LinkedHashMap<>();
+        shelvesByCategory.put("Mouse", List.of(catalog.get(1)));
+        shelvesByCategory.put("Klavye", List.of(catalog.get(3)));
+        shelvesByCategory.put("Kulaklık", List.of(catalog.get(4)));
+        shelvesByCategory.put("Mousepad", List.of(catalog.get(2)));
+        shelvesByCategory.put("Monitör", List.of(catalog.get(5)));
+        shelvesByCategory.put("Gamepad", List.of(catalog.get(19)));
+        shelvesByCategory.put("Koltuk", List.of(catalog.get(20)));
+        shelvesByCategory.put("Masaüstü PC", List.of(catalog.get(6)));
+
+        for (Map.Entry<String, List<Product>> entry : shelvesByCategory.entrySet()) {
+            String catName = entry.getKey();
+            LunenProductShelf catShelf = new LunenProductShelf(
+                    catName,
+                    "Tümünü Gör",
+                    () -> JOptionPane.showMessageDialog(frame, catName + " kategorisinin tüm ürünleri (ProductDAO sonrası) listelenecek.")
+            );
+            catShelf.setCards(buildCards(frame, favoriteDAO, favIds, openDetail, onAuthRequired, entry.getValue()));
+            page.addSection(catShelf, 26);
         }
-        shelf.setCards(cards);
-        page.addSection(shelf, 28);
 
         page.setFooter(footer);
 
         JPanel wrapper = new JPanel(new BorderLayout());
         wrapper.add(LunenComponents.createCleanScrollPane(page), BorderLayout.CENTER);
         return wrapper;
+    }
+
+    private static List<LunenProductCard> buildCards(JFrame frame, FavoriteDAO favoriteDAO, Set<Integer> favIds,
+                                                     Consumer<Product> openDetail, Consumer<String> onAuthRequired,
+                                                     List<Product> products) {
+        List<LunenProductCard> cards = new ArrayList<>();
+        for (Product p : products) {
+            if (p == null) continue;
+            Integer lowStock = switch (p.getId()) {
+                case 3 -> 4;
+                case 5 -> 5;
+                case 6 -> 6;
+                case 20 -> 5;
+                default -> null;
+            };
+            cards.add(new LunenProductCard(
+                    p,
+                    favIds.contains(p.getId()),
+                    lowStock,
+                    openDetail,
+                    (prod, nowFav) -> {
+                        SessionManager sm = SessionManager.getInstance();
+                        if (!sm.isLoggedIn()) {
+                            onAuthRequired.accept("Ürünleri favorilerinize eklemek için giriş yapmanız gerekiyor.");
+                            return;
+                        }
+                        if (!sm.hasPermission(Permission.SHOP_AND_INTERACT)) {
+                            JOptionPane.showMessageDialog(frame, "Favori işlemleri yalnızca müşteri hesaplarına açıktır.");
+                            return;
+                        }
+                        favoriteDAO.toggleFavorite(sm.getCurrentUser().getId(), prod.getId());
+                    }
+            ));
+        }
+        return cards;
+    }
+
+    private static Map<Integer, Product> buildSeedCatalog(ReviewDAO reviewDAO) {
+        Map<Integer, Product> map = new LinkedHashMap<>();
+        map.put(1, createSeedProduct(1, "Wraith", "Wraith W1 Wireless Mouse", "54g ultra hafif kablosuz e-spor faresi, 8000Hz polling rate desteği.", 3699.00, "images/mouse_w1_black.png", reviewDAO));
+        map.put(2, createSeedProduct(2, "LUNEN", "Lunen Aim Pro Mousepad", "Pürüzsüz hibrit dokuma yüzey, dikişli düşük profil kenar.", 849.00, "images/mousepad_black.png", reviewDAO));
+        map.put(3, createSeedProduct(3, "LUNEN", "Lunen K65 HE Manyetik Klavye", "%65 kompakt düzen, Rapid Trigger destekli Hall Effect manyetik switch.", 4499.00, "images/keyboard_k65.png", reviewDAO));
+        map.put(4, createSeedProduct(4, "LUNEN", "Lunen Pulse Wireless Kulaklık", "2.4GHz düşük gecikmeli kablosuz bağlantı, 50mm sürücü ve çıkarılabilir mikrofon.", 3299.00, "images/headset_pulse.png", reviewDAO));
+        map.put(5, createSeedProduct(5, "LUNEN", "Lunen Vision 27\" Gaming Monitör", "27 inç QHD Fast IPS panel, 1ms GtG tepki süresi.", 7999.00, "images/monitor_27.png", reviewDAO));
+        map.put(6, createSeedProduct(6, "LUNEN", "LUNEN Nova Ready-1 Hazır Sistem", "Ryzen 5 7500F, RTX 4060 Ti, 16GB DDR5 RAM, 1TB NVMe SSD kurulu hazır sistem.", 42999.00, "images/pc_nova.png", reviewDAO));
+        map.put(19, createSeedProduct(19, "8BitDo", "8BitDo Ultimate 2C Wireless Gamepad", "Drift önleyici Hall Effect analoglar, 1000Hz kablosuz dongle ve ekstra omuz tuşları.", 2199.00, "images/gamepad_black.png", reviewDAO));
+        map.put(20, createSeedProduct(20, "LUNEN", "Lunen Aero Ergonomik Oyuncu Koltuğu", "4D ayarlanabilir kolçak, terletmeyen nefes alan kumaş ve bel desteği.", 8999.00, "images/chair_anthracite.png", reviewDAO));
+        return map;
     }
 
     private static Product createSeedProduct(int id, String brand, String name, String desc,
@@ -373,46 +550,75 @@ public class Main {
     }
 
     private static List<ProductOption> demoOptionsFor(int productId) {
-        if (productId == 1) {
-            ProductOption renk = new ProductOption(1, 1, "Renk");
-            renk.setValues(List.of(
-                    new ProductOptionValue(1, 1, "Beyaz - Gri"),
-                    new ProductOptionValue(2, 1, "Siyah - Gri"),
-                    new ProductOptionValue(3, 1, "Mavi - Beyaz"),
-                    new ProductOptionValue(4, 1, "Freestyle [Yan Tuşsuz]"),
-                    new ProductOptionValue(5, 1, "Freestyle [Yan Tuşlu]")
-            ));
-            ProductOption sw = new ProductOption(2, 1, "Switch");
-            sw.setValues(List.of(
-                    new ProductOptionValue(6, 2, "TTC Optical"),
-                    new ProductOptionValue(7, 2, "Omron Optical")
-            ));
-            return List.of(renk, sw);
-        }
-        if (productId == 2) {
-            ProductOption boyut = new ProductOption(3, 2, "Boyut");
-            boyut.setValues(List.of(
-                    new ProductOptionValue(8, 3, "XL (490x420 mm)"),
-                    new ProductOptionValue(9, 3, "XXL (900x400 mm)")
-            ));
-            ProductOption renk = new ProductOption(4, 2, "Renk");
-            renk.setValues(List.of(
-                    new ProductOptionValue(10, 4, "Siyah"),
-                    new ProductOptionValue(11, 4, "Beyaz")
-            ));
-            return List.of(boyut, renk);
-        }
-        ProductOption renk = new ProductOption(5, 3, "Renk");
-        renk.setValues(List.of(
-                new ProductOptionValue(12, 5, "Karbon Siyah"),
-                new ProductOptionValue(13, 5, "Ay Beyazı")
-        ));
-        return List.of(renk);
+        return switch (productId) {
+            case 1 -> {
+                ProductOption renk = new ProductOption(1, 1, "Renk");
+                renk.setValues(List.of(
+                        new ProductOptionValue(1, 1, "Beyaz - Gri"),
+                        new ProductOptionValue(2, 1, "Siyah - Gri"),
+                        new ProductOptionValue(3, 1, "Mavi - Beyaz"),
+                        new ProductOptionValue(4, 1, "Freestyle [Yan Tuşsuz]"),
+                        new ProductOptionValue(5, 1, "Freestyle [Yan Tuşlu]")
+                ));
+                ProductOption sw = new ProductOption(2, 1, "Switch");
+                sw.setValues(List.of(
+                        new ProductOptionValue(6, 2, "TTC Optical"),
+                        new ProductOptionValue(7, 2, "Omron Optical")
+                ));
+                yield List.of(renk, sw);
+            }
+            case 2 -> {
+                ProductOption boyut = new ProductOption(3, 2, "Boyut");
+                boyut.setValues(List.of(
+                        new ProductOptionValue(8, 3, "XL (490x420 mm)"),
+                        new ProductOptionValue(9, 3, "XXL (900x400 mm)")
+                ));
+                ProductOption renk = new ProductOption(4, 2, "Renk");
+                renk.setValues(List.of(
+                        new ProductOptionValue(10, 4, "Siyah"),
+                        new ProductOptionValue(11, 4, "Beyaz")
+                ));
+                yield List.of(boyut, renk);
+            }
+            case 3 -> {
+                ProductOption renk = new ProductOption(5, 3, "Renk");
+                renk.setValues(List.of(
+                        new ProductOptionValue(12, 5, "Karbon Siyah"),
+                        new ProductOptionValue(13, 5, "Ay Beyazı")
+                ));
+                yield List.of(renk);
+            }
+            case 5 -> {
+                ProductOption hz = new ProductOption(6, 5, "Yenileme Hızı");
+                hz.setValues(List.of(
+                        new ProductOptionValue(14, 6, "180 Hz IPS"),
+                        new ProductOptionValue(15, 6, "240 Hz IPS")
+                ));
+                yield List.of(hz);
+            }
+            case 19 -> {
+                ProductOption renk = new ProductOption(7, 19, "Renk");
+                renk.setValues(List.of(
+                        new ProductOptionValue(16, 7, "Mat Siyah"),
+                        new ProductOptionValue(17, 7, "Buz Beyazı")
+                ));
+                yield List.of(renk);
+            }
+            case 20 -> {
+                ProductOption kaplama = new ProductOption(8, 20, "Kaplama");
+                kaplama.setValues(List.of(
+                        new ProductOptionValue(18, 8, "Kumaş - Antrasit"),
+                        new ProductOptionValue(19, 8, "Suni Deri - Siyah")
+                ));
+                yield List.of(kaplama);
+            }
+            default -> List.of();
+        };
     }
 
     private static List<ProductVariant> demoVariantsFor(int productId) {
-        if (productId == 1) {
-            return List.of(
+        return switch (productId) {
+            case 1 -> List.of(
                     variant(1, 1, "Beyaz - Gri / TTC Optical", 3699, 15, "images/mouse_w1_white.png", Map.of("Renk", "Beyaz - Gri", "Switch", "TTC Optical")),
                     variant(2, 1, "Siyah - Gri / TTC Optical", 3699, 8, "images/mouse_w1_black.png", Map.of("Renk", "Siyah - Gri", "Switch", "TTC Optical")),
                     variant(3, 1, "Mavi - Beyaz / TTC Optical", 3799, 12, "images/mouse_w1_blue.png", Map.of("Renk", "Mavi - Beyaz", "Switch", "TTC Optical")),
@@ -420,19 +626,32 @@ public class Main {
                     variant(5, 1, "Freestyle [Yan Tuşlu] / TTC Optical", 3999, 0, "images/mouse_w1_freestyle.png", Map.of("Renk", "Freestyle [Yan Tuşlu]", "Switch", "TTC Optical")),
                     variant(6, 1, "Freestyle [Yan Tuşsuz] / Omron Optical", 4099, 0, "images/mouse_w1_freestyle.png", Map.of("Renk", "Freestyle [Yan Tuşsuz]", "Switch", "Omron Optical"))
             );
-        }
-        if (productId == 2) {
-            return List.of(
+            case 2 -> List.of(
                     variant(7, 2, "XL (490x420 mm) / Siyah", 849, 20, "images/mousepad_black.png", Map.of("Boyut", "XL (490x420 mm)", "Renk", "Siyah")),
                     variant(8, 2, "XL (490x420 mm) / Beyaz", 899, 6, "images/mousepad_white.png", Map.of("Boyut", "XL (490x420 mm)", "Renk", "Beyaz")),
                     variant(9, 2, "XXL (900x400 mm) / Siyah", 1099, 14, "images/mousepad_black.png", Map.of("Boyut", "XXL (900x400 mm)", "Renk", "Siyah")),
                     variant(10, 2, "XXL (900x400 mm) / Beyaz", 1149, 0, "images/mousepad_white.png", Map.of("Boyut", "XXL (900x400 mm)", "Renk", "Beyaz"))
             );
-        }
-        return List.of(
-                variant(11, 3, "Karbon Siyah", 4499, 11, "images/keyboard_k65.png", Map.of("Renk", "Karbon Siyah")),
-                variant(12, 3, "Ay Beyazı", 4699, 4, "images/keyboard_k65_white.png", Map.of("Renk", "Ay Beyazı"))
-        );
+            case 3 -> List.of(
+                    variant(11, 3, "Karbon Siyah", 4499, 11, "images/keyboard_k65.png", Map.of("Renk", "Karbon Siyah")),
+                    variant(12, 3, "Ay Beyazı", 4699, 4, "images/keyboard_k65_white.png", Map.of("Renk", "Ay Beyazı"))
+            );
+            case 4 -> List.of(variant(13, 4, "Standart", 3299, 18, "images/headset_pulse.png", Map.of()));
+            case 5 -> List.of(
+                    variant(14, 5, "180 Hz IPS", 7999, 9, "images/monitor_27.png", Map.of("Yenileme Hızı", "180 Hz IPS")),
+                    variant(15, 5, "240 Hz IPS", 10499, 5, "images/monitor_27.png", Map.of("Yenileme Hızı", "240 Hz IPS"))
+            );
+            case 6 -> List.of(variant(16, 6, "Standart", 42999, 6, "images/pc_nova.png", Map.of()));
+            case 19 -> List.of(
+                    variant(29, 19, "Mat Siyah", 2199, 14, "images/gamepad_black.png", Map.of("Renk", "Mat Siyah")),
+                    variant(30, 19, "Buz Beyazı", 2299, 7, "images/gamepad_white.png", Map.of("Renk", "Buz Beyazı"))
+            );
+            case 20 -> List.of(
+                    variant(31, 20, "Kumaş - Antrasit", 8999, 8, "images/chair_anthracite.png", Map.of("Kaplama", "Kumaş - Antrasit")),
+                    variant(32, 20, "Suni Deri - Siyah", 9499, 5, "images/chair_black.png", Map.of("Kaplama", "Suni Deri - Siyah"))
+            );
+            default -> List.of();
+        };
     }
 
     private static ProductVariant variant(int id, int prodId, String name, double price, int stock,

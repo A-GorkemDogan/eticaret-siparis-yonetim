@@ -24,7 +24,6 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
@@ -65,6 +64,7 @@ public class ProductDetailPanel extends JPanel {
     private final JLabel selectedVariantLabel;
     private final JLabel starBadgeLabel;
     private final JButton favoriteBtn;
+    private final JButton backBtn;
     private final JPanel optionsHostPanel;
     private final JLabel stockStatusLabel;
     private final LunenSplitCapsule addToCartCapsule;
@@ -90,6 +90,8 @@ public class ProductDetailPanel extends JPanel {
     private IntConsumer onCartCountChanged;
     private Runnable onFavoriteChanged;
 
+    private java.util.function.Consumer<String> onAuthRequired;
+
     public ProductDetailPanel(CartDAO cartDAO, FavoriteDAO favoriteDAO, ReviewDAO reviewDAO) {
         super(new BorderLayout());
         this.cartDAO = cartDAO;
@@ -100,7 +102,7 @@ public class ProductDetailPanel extends JPanel {
         LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
 
         // 1. Üst Geri Tuşu
-        JButton backBtn = LunenComponents.createBackButton("Geri");
+        this.backBtn = LunenComponents.createBackButton("Geri");
         backBtn.addActionListener(e -> {
             if (onBack != null) onBack.run();
         });
@@ -114,8 +116,11 @@ public class ProductDetailPanel extends JPanel {
         leftGalleryCol.setOpaque(false);
 
         JPanel mainImageCard = LunenComponents.createCardPanel(new BorderLayout(), 16);
-        mainImageLabel = LunenComponents.createProductImageBox(null, "Ürün Görseli", 500, 340);
-        mainImageLabel.setPreferredSize(new Dimension(420, 340));
+        mainImageCard.setPreferredSize(new Dimension(360, 360));
+        mainImageCard.setMinimumSize(new Dimension(240, 340));
+        mainImageLabel = LunenComponents.createProductImageBox(null, "Ürün Görseli", 420, 324);
+        mainImageLabel.setPreferredSize(new Dimension(320, 324));
+        mainImageLabel.setMinimumSize(new Dimension(200, 300));
         mainImageCard.add(mainImageLabel, BorderLayout.CENTER);
 
         thumbnailsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
@@ -510,12 +515,9 @@ public class ProductDetailPanel extends JPanel {
 
     private void handleAddToCart() {
         if (activeVariant == null || activeVariant.isOutOfStock()) return;
-        User current = SessionManager.getInstance().getCurrentUser();
-        if (current == null || !SessionManager.getInstance().isCustomer()) {
-            JOptionPane.showMessageDialog(this, "Sepete ürün eklemek için müşteri hesabıyla giriş yapmalısınız.");
-            return;
-        }
+        if (!ensureCustomerAction("Ürünü sepete eklemek için giriş yapmanız gerekiyor.")) return;
 
+        User current = SessionManager.getInstance().getCurrentUser();
         try {
             cartDAO.addToCart(current.getId(), activeVariant.getId(), 1, null);
             feedbackLabel.setForeground(LunenTheme.SUCCESS);
@@ -533,9 +535,9 @@ public class ProductDetailPanel extends JPanel {
     }
 
     private void syncFavoriteState() {
-        User current = SessionManager.getInstance().getCurrentUser();
-        if (current != null && currentProduct != null) {
-            isFavorited = favoriteDAO.isFavorite(current.getId(), currentProduct.getId());
+        SessionManager sm = SessionManager.getInstance();
+        if (sm.isLoggedIn() && currentProduct != null) {
+            isFavorited = favoriteDAO.isFavorite(sm.getCurrentUser().getId(), currentProduct.getId());
         } else {
             isFavorited = false;
         }
@@ -543,14 +545,15 @@ public class ProductDetailPanel extends JPanel {
     }
 
     private void handleFavoriteToggle() {
-        User current = SessionManager.getInstance().getCurrentUser();
-        if (current == null || currentProduct == null) return;
-        isFavorited = favoriteDAO.toggleFavorite(current.getId(), currentProduct.getId());
-        favoriteBtn.setIcon(LunenIcons.heart(18, isFavorited ? LunenTheme.DANGER : LunenTheme.TEXT_SECONDARY, isFavorited));
-        if (onFavoriteChanged != null) {
-            onFavoriteChanged.run();
-        }
+    if (!ensureCustomerAction("Ürünleri favorilerinize eklemek için giriş yapmanız gerekiyor.")) return;
+    User current = SessionManager.getInstance().getCurrentUser();
+    if (current == null || currentProduct == null) return;
+    isFavorited = favoriteDAO.toggleFavorite(current.getId(), currentProduct.getId());
+    favoriteBtn.setIcon(LunenIcons.heart(18, isFavorited ? LunenTheme.DANGER : LunenTheme.TEXT_SECONDARY, isFavorited));
+    if (onFavoriteChanged != null) {
+        onFavoriteChanged.run();
     }
+}
 
     private void refreshReviewsSection() {
         if (currentProduct == null) return;
@@ -658,6 +661,7 @@ public class ProductDetailPanel extends JPanel {
         submitBtn.addActionListener(e -> {
             errLbl.setText(" ");
             try {
+                if (!ensureCustomerAction("Değerlendirme yazmak için giriş yapmanız gerekiyor.")) return;
                 reviewDAO.addReview(userId, currentProduct.getId(), selectedReviewStars, commentArea.getText().trim());
                 refreshReviewsSection();
             } catch (IllegalArgumentException | IllegalStateException ex) {
@@ -755,4 +759,30 @@ public class ProductDetailPanel extends JPanel {
     public void setOnBack(Runnable onBack) { this.onBack = onBack; }
     public void setOnCartCountChanged(IntConsumer onCartCountChanged) { this.onCartCountChanged = onCartCountChanged; }
     public void setOnFavoriteChanged(Runnable onFavoriteChanged) { this.onFavoriteChanged = onFavoriteChanged; }
+
+    public void setBackButtonText(String text) {
+    backBtn.setText(text != null && !text.isBlank() ? text : "Geri");
+    }
+
+   private boolean ensureCustomerAction(String loginPrompt) {
+    com.lunen.security.SessionManager sm = com.lunen.security.SessionManager.getInstance();
+    if (!sm.isLoggedIn()) {
+        if (onAuthRequired != null) {
+            onAuthRequired.accept(loginPrompt);
+        }
+        return false;
+    }
+    if (!sm.hasPermission(com.lunen.security.Permission.SHOP_AND_INTERACT)) {
+        javax.swing.JOptionPane.showMessageDialog(
+                this,
+                "Bu işlem yalnızca müşteri hesaplarıyla yapılabilir."
+        );
+        return false;
+    }
+    return true;
+}
+
+public void setOnAuthRequired(java.util.function.Consumer<String> onAuthRequired) {
+    this.onAuthRequired = onAuthRequired;
+}
 }

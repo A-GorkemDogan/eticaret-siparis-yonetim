@@ -1,3 +1,10 @@
+INSERT OR IGNORE INTO roles (code, display_name) VALUES
+('CUSTOMER', 'Müşteri'),
+('EDITOR', 'Kampanya Editörü'),
+('PRODUCT_MANAGER', 'Katalog Yöneticisi'),
+('ORDER_OPERATOR', 'Sipariş Operatörü'),
+('ADMIN', 'Sistem Yöneticisi');
+
 -- Kategoriler (9 Kategori: Gamepad ve Koltuk dahil)
 INSERT OR IGNORE INTO categories (id, name, description, image_path) VALUES
 (1, 'Mouse', 'Hafif kablosuz ve kablolu oyuncu fareleri', 'images/cat_mouse.png'),
@@ -150,3 +157,20 @@ INSERT OR IGNORE INTO favorites (user_id, product_id) VALUES
 INSERT OR IGNORE INTO product_reviews (id, product_id, user_id, rating, comment, created_at) VALUES
 (1, 1, (SELECT id FROM users WHERE email = 'musteri@lunen.com'), 5, '54 gram ağırlığı FPS oyunlarında gerçekten fark yaratıyor, kablosuz gecikme hissi sıfır.', '2026-12-05 11:00:00'),
 (2, 2, (SELECT id FROM users WHERE email = 'musteri@lunen.com'), 5, 'Yüzey akıcılığı çok dengeli, dikişli kenarları bileği hiç rahatsız etmiyor.', '2026-12-05 11:10:00');
+
+INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, address, role)
+SELECT 'Selin Demir', 'editor@lunen.com', password_hash, '05320000010', 'LUNEN Merkez', 'EDITOR'
+FROM users WHERE email = 'admin@lunen.com' LIMIT 1;
+
+INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, address, role)
+SELECT 'Kaan Yılmaz', 'katalog@lunen.com', password_hash, '05320000011', 'LUNEN Merkez', 'PRODUCT_MANAGER'
+FROM users WHERE email = 'admin@lunen.com' LIMIT 1;
+
+INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, address, role)
+SELECT 'Mert Kaya', 'operasyon@lunen.com', password_hash, '05320000012', 'LUNEN Depo', 'ORDER_OPERATOR'
+FROM users WHERE email = 'admin@lunen.com' LIMIT 1;
+
+INSERT OR IGNORE INTO banners (id, title, subtitle, image_path, target_type, target_id, display_order, is_active, created_by) VALUES
+(1, 'KENDİ PC''Nİ TOPLA', '6 temel bileşeni özgürce seç, anlık fiyatla kendi oyun sistemini oluştur.', 'images/banner_pc.png', 'PC_BUILDER', NULL, 1, 1, (SELECT id FROM users WHERE email = 'editor@lunen.com')),
+(2, 'WRAITH W1 WIRELESS SERİSİ', '54g ultra hafif gövde ve 8000Hz polling rate ile rekabette öne geç.', 'images/banner_mouse.png', 'PRODUCT', 1, 2, 1, (SELECT id FROM users WHERE email = 'editor@lunen.com')),
+(3, '1.500 TL ÜZERİ ÜCRETSİZ KARGO', 'Tüm klavye, mouse, monitör ve oyuncu koltuklarında hızlı gönderim.', 'images/banner_shipping.png', 'NONE', NULL, 3, 1, (SELECT id FROM users WHERE email = 'admin@lunen.com'));
