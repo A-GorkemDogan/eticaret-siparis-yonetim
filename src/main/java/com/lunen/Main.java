@@ -1,11 +1,14 @@
 package com.lunen;
 
 import com.lunen.dao.AddressDAO;
+import com.lunen.dao.BannerDAO;
 import com.lunen.dao.CartDAO;
 import com.lunen.dao.FavoriteDAO;
 import com.lunen.dao.ReviewDAO;
 import com.lunen.dao.UserDAO;
+import com.lunen.db.DatabaseConnection;
 import com.lunen.db.DatabaseInitializer;
+import com.lunen.model.Banner;
 import com.lunen.model.Category;
 import com.lunen.model.Product;
 import com.lunen.model.ProductOption;
@@ -14,11 +17,13 @@ import com.lunen.model.ProductVariant;
 import com.lunen.model.User;
 import com.lunen.security.Permission;
 import com.lunen.security.SessionManager;
+import com.lunen.ui.admin.AdminShellPanel;
 import com.lunen.ui.auth.LoginPanel;
 import com.lunen.ui.customer.AccountPanel;
 import com.lunen.ui.customer.AddressFormPanel;
 import com.lunen.ui.customer.CartPanel;
 import com.lunen.ui.customer.CheckoutPanel;
+import com.lunen.ui.customer.CustomPCPanel;
 import com.lunen.ui.customer.ProductDetailPanel;
 import com.lunen.ui.theme.LunenCategoryStrip;
 import com.lunen.ui.theme.LunenComponents;
@@ -36,6 +41,10 @@ import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -64,6 +73,7 @@ public class Main {
         AddressDAO addressDAO = new AddressDAO();
         FavoriteDAO favoriteDAO = new FavoriteDAO();
         ReviewDAO reviewDAO = new ReviewDAO();
+        BannerDAO bannerDAO = new BannerDAO();
 
         JFrame frame = new JFrame("LUNEN — Oyuncu Ekipmanları & PC Mağazası");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -98,6 +108,8 @@ public class Main {
         AddressFormPanel addressFormPanel = new AddressFormPanel(addressDAO);
         CheckoutPanel checkoutPanel = new CheckoutPanel();
         AccountPanel accountPanel = new AccountPanel(userDAO, addressDAO, favoriteDAO);
+        CustomPCPanel customPCPanel = new CustomPCPanel(cartDAO, Main::loadPcPartsFromDb);
+        AdminShellPanel adminShellPanel = new AdminShellPanel(bannerDAO);
 
         Map<Integer, Product> seedCatalog = buildSeedCatalog(reviewDAO);
 
@@ -125,6 +137,10 @@ public class Main {
                 cartPanel.refreshData();
             } else if ("ACCOUNT".equals(target)) {
                 accountPanel.refreshAll();
+            } else if ("PC_BUILDER".equals(target)) {
+                customPCPanel.refreshData();
+            } else if ("ADMIN".equals(target)) {
+                adminShellPanel.refreshForCurrentUser();
             } else if ("DETAIL".equals(target) && lastViewedProduct[0] != null) {
                 Product p = lastViewedProduct[0];
                 detailPanel.loadProduct(p, demoOptionsFor(p.getId()), demoVariantsFor(p.getId()));
@@ -143,6 +159,7 @@ public class Main {
             pendingAfterAuth[0] = afterTarget;
             String backLabel = switch (currentPage[0]) {
                 case "DETAIL" -> "Ürüne Dön";
+                case "PC_BUILDER" -> "PC Toplamaya Dön";
                 default -> "Mağazaya Dön";
             };
             loginPanel.prepareForOpen(infoMsg, backLabel);
@@ -174,36 +191,16 @@ public class Main {
                 return;
             }
             if (sm.isStaff()) {
-                User staff = sm.getCurrentUser();
-                int choice = JOptionPane.showOptionDialog(
-                        frame,
-                        "Aktif Personel Oturumu: " + staff.getFullName()
-                                + "\nRol: " + staff.getRoleDisplayName()
-                                + "\nYetkiler: " + staff.getPermissions()
-                                + "\n\n(Yönetim sekmeleri sonraki adımda tek pencereye eklenecek.)",
-                        "LUNEN — Personel Oturumu",
-                        JOptionPane.YES_NO_OPTION,
-                        JOptionPane.INFORMATION_MESSAGE,
-                        null,
-                        new Object[]{"Mağazada Kal", "Çıkış Yap (Misafire Dön)"},
-                        "Mağazada Kal"
-                );
-                if (choice == 1) {
-                    SessionManager.getInstance().loginAsGuest();
-                    syncHeaderWithSession.run();
-                    showHome.run();
-                }
+                navigateTo.accept("ADMIN", true);
                 return;
             }
             navigateTo.accept("ACCOUNT", true);
         };
 
-        Runnable showPcBuilder = () -> JOptionPane.showMessageDialog(
-                frame,
-                "Kendi PC'ni Topla ekranı (CustomPCPanel) bir sonraki adımda tek pencereye eklenecek.",
-                "LUNEN — PC Toplama",
-                JOptionPane.INFORMATION_MESSAGE
-        );
+        Runnable showPcBuilder = () -> {
+            customPCPanel.prepareForCreate();
+            navigateTo.accept("PC_BUILDER", true);
+        };
 
         Runnable showContact = () -> JOptionPane.showMessageDialog(
                 frame,
@@ -229,7 +226,7 @@ public class Main {
         rebuildHomeRef[0] = () -> {
             homeSlot.removeAll();
             homeSlot.add(
-                    buildHomeView(frame, favoriteDAO, seedCatalog, openProductDetail, showPcBuilder,
+                    buildHomeView(frame, bannerDAO, favoriteDAO, seedCatalog, openProductDetail, showPcBuilder,
                             msg -> {
                                 openAuth.accept(msg, null);
                                 rebuildHomeRef[0].run();
@@ -248,16 +245,9 @@ public class Main {
             rebuildHomeRef[0].run();
 
             if (loggedInUser.canAccessAdminPanel()) {
-                JOptionPane.showMessageDialog(
-                        frame,
-                        "Hoş geldiniz, " + loggedInUser.getFullName()
-                                + "\nRol: " + loggedInUser.getRoleDisplayName()
-                                + "\nYetkiler: " + loggedInUser.getPermissions(),
-                        "LUNEN — Personel Girişi",
-                        JOptionPane.INFORMATION_MESSAGE
-                );
                 pendingAfterAuth[0] = null;
-                showHome.run();
+                navHistory.clear();
+                navigateTo.accept("ADMIN", false);
                 return;
             }
 
@@ -295,6 +285,10 @@ public class Main {
             if (target != null) {
                 openProductDetail.accept(target);
             }
+        });
+        cartPanel.setOnEditBundle((bundleName, bundleItems) -> {
+            customPCPanel.loadBundleForEdit(bundleName, bundleItems);
+            navigateTo.accept("PC_BUILDER", true);
         });
         cartPanel.setOnRequestNewAddress(() -> {
             addressFormPanel.loadForCreate("Sepete Dön");
@@ -358,6 +352,27 @@ public class Main {
             showHome.run();
         });
 
+        // 8b. Kendi PC'ni Topla (CustomPCPanel) Bağlantıları
+        customPCPanel.setOnBack(goBack);
+        customPCPanel.setOnBundleSaved(() -> {
+            if (!navHistory.isEmpty() && "CART".equals(navHistory.peek())) {
+                navHistory.pop();
+            }
+            navigateTo.accept("CART", false);
+        });
+        customPCPanel.setOnCartCountChanged(header::setCartCount);
+        customPCPanel.setOnAuthRequired(msg -> openAuth.accept(msg, "PC_BUILDER"));
+
+        // 8c. Tek Pencere Personel Yönetim Kabuğu (AdminShellPanel) Bağlantıları
+        adminShellPanel.setOnBackToStore(showHome);
+        adminShellPanel.setOnBannersChanged(rebuildHomeRef[0]);
+        adminShellPanel.setOnLogout(() -> {
+            SessionManager.getInstance().loginAsGuest();
+            syncHeaderWithSession.run();
+            rebuildHomeRef[0].run();
+            showHome.run();
+        });
+
         // 9. Tüm Footer Linkleri
         for (LunenFooter f : List.of(
                 homeFooter,
@@ -366,7 +381,9 @@ public class Main {
                 cartPanel.getFooter(),
                 addressFormPanel.getFooter(),
                 checkoutPanel.getFooter(),
-                accountPanel.getFooter()
+                accountPanel.getFooter(),
+                customPCPanel.getFooter(),
+                adminShellPanel.getFooter()
         )) {
             f.setOnHomeClick(showHome);
             f.setOnPcBuilderClick(showPcBuilder);
@@ -386,39 +403,43 @@ public class Main {
         pageHost.add(addressFormPanel, "ADDRESS_FORM");
         pageHost.add(checkoutPanel, "CHECKOUT");
         pageHost.add(accountPanel, "ACCOUNT");
+        pageHost.add(customPCPanel, "PC_BUILDER");
+        pageHost.add(adminShellPanel, "ADMIN");
 
         frame.add(header, BorderLayout.NORTH);
         frame.add(pageHost, BorderLayout.CENTER);
         frame.setVisible(true);
     }
 
-    private static JPanel buildHomeView(JFrame frame, FavoriteDAO favoriteDAO,
+    private static JPanel buildHomeView(JFrame frame, BannerDAO bannerDAO, FavoriteDAO favoriteDAO,
                                         Map<Integer, Product> catalog,
                                         Consumer<Product> openDetail, Runnable openPcBuilder,
                                         Consumer<String> onAuthRequired, LunenFooter footer) {
         LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
 
+        // Hero Banner: banners tablosundan BannerDAO ile canlı beslenir
+        List<Banner> activeBanners = bannerDAO.getActiveBanners();
+        List<LunenHeroBanner.HeroSlide> slides = new ArrayList<>();
+        for (Banner banner : activeBanners) {
+            Runnable slideAction = resolveBannerAction(frame, banner, catalog, openDetail, openPcBuilder);
+            slides.add(new LunenHeroBanner.HeroSlide(
+                    banner.getTitle(),
+                    banner.getSubtitle(),
+                    banner.getImagePath(),
+                    slideAction
+            ));
+        }
+        if (slides.isEmpty()) {
+            slides.add(new LunenHeroBanner.HeroSlide(
+                    "LUNEN OYUNCU MAĞAZASI",
+                    "Aktif kampanya banner'ı eklemek için Editör veya Admin hesabıyla Yönetim Paneline giriş yapabilirsiniz.",
+                    null,
+                    openPcBuilder
+            ));
+        }
+
         LunenHeroBanner hero = new LunenHeroBanner();
-        hero.setSlides(List.of(
-                new LunenHeroBanner.HeroSlide(
-                        "KENDİ PC'Nİ TOPLA",
-                        "6 temel bileşeni özgürce seç, anlık fiyatla kendi oyun sistemini oluştur.",
-                        "images/banner_pc.png",
-                        openPcBuilder
-                ),
-                new LunenHeroBanner.HeroSlide(
-                        "WRAITH W1 WIRELESS SERİSİ",
-                        "54g ultra hafif gövde ve 8000Hz polling rate ile rekabette öne geç.",
-                        "images/banner_mouse.png",
-                        () -> openDetail.accept(catalog.get(1))
-                ),
-                new LunenHeroBanner.HeroSlide(
-                        "1.500 TL ÜZERİ ÜCRETSİZ KARGO",
-                        "Tüm klavye, mouse, monitör ve oyuncu koltuklarında hızlı gönderim.",
-                        "images/banner_shipping.png",
-                        null
-                )
-        ));
+        hero.setSlides(slides);
         page.addSection(hero, 20);
 
         LunenCategoryStrip catStrip = new LunenCategoryStrip();
@@ -652,6 +673,68 @@ public class Main {
             );
             default -> List.of();
         };
+    }
+
+    private static Runnable resolveBannerAction(JFrame frame, Banner banner, Map<Integer, Product> catalog,
+                                                Consumer<Product> openDetail, Runnable openPcBuilder) {
+        if (banner == null || banner.getTargetType() == null) {
+            return null;
+        }
+        return switch (banner.getTargetType()) {
+            case Banner.TARGET_PC_BUILDER -> openPcBuilder;
+            case Banner.TARGET_PRODUCT -> {
+                Integer targetId = banner.getTargetId();
+                Product prod = targetId != null ? catalog.get(targetId) : null;
+                yield prod != null ? () -> openDetail.accept(prod) : null;
+            }
+            case Banner.TARGET_CATEGORY -> {
+                Integer targetId = banner.getTargetId();
+                Category matched = demoCategories().stream()
+                        .filter(c -> targetId != null && c.getId() == targetId)
+                        .findFirst()
+                        .orElse(null);
+                String catLabel = matched != null ? matched.getName() : ("Kategori #" + targetId);
+                yield () -> JOptionPane.showMessageDialog(frame, "Kategori sayfası (ProductDAO sonrası): " + catLabel);
+            }
+            default -> null;
+        };
+    }
+
+    /**
+     * CustomPCPanel için geçici veritabanı köprüsü:
+     * Taraf B ProductDAO'yu tamamladığında bu metot yerine doğrudan ProductDAO bağlanacaktır.
+     */
+    private static Map<String, List<ProductVariant>> loadPcPartsFromDb() {
+        Map<String, List<ProductVariant>> grouped = new LinkedHashMap<>();
+        String sql = "SELECT p.pc_part_type, p.id AS product_id, p.name AS product_name, "
+                   + "pv.id AS variant_id, pv.display_name, pv.price, pv.stock, "
+                   + "COALESCE(NULLIF(pv.image_path, ''), p.image_path) AS image_path, pv.is_active "
+                   + "FROM products p "
+                   + "JOIN product_variants pv ON pv.product_id = p.id "
+                   + "WHERE p.pc_part_type IS NOT NULL AND p.is_active = 1 AND pv.is_active = 1 "
+                   + "ORDER BY pv.price ASC, p.id ASC";
+        try {
+            Connection conn = DatabaseConnection.getInstance().getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(sql);
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String partType = rs.getString("pc_part_type");
+                    ProductVariant v = new ProductVariant();
+                    v.setId(rs.getInt("variant_id"));
+                    v.setProductId(rs.getInt("product_id"));
+                    v.setProductName(rs.getString("product_name"));
+                    v.setDisplayName(rs.getString("display_name"));
+                    v.setPrice(rs.getDouble("price"));
+                    v.setStock(rs.getInt("stock"));
+                    v.setImagePath(rs.getString("image_path"));
+                    v.setActive(rs.getInt("is_active") == 1);
+                    grouped.computeIfAbsent(partType, k -> new ArrayList<>()).add(v);
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("PC bileşenleri veritabanından yüklenemedi.", e);
+        }
+        return grouped;
     }
 
     private static ProductVariant variant(int id, int prodId, String name, double price, int stock,

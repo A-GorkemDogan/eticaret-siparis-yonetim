@@ -15,6 +15,7 @@ public class CartItem {
     private double unitPrice;
     private int availableStock;
     private String imagePath;
+    private String pcPartType;
 
     public CartItem() {
     }
@@ -55,4 +56,7 @@ public class CartItem {
 
     public int getProductId() { return productId; }
     public void setProductId(int productId) { this.productId = productId; }
+
+    public String getPcPartType() { return pcPartType; }
+    public void setPcPartType(String pcPartType) { this.pcPartType = pcPartType; }
 }

@@ -42,6 +42,18 @@ public final class LunenIcons {
         });
     }
 
+    public static Icon chevronUp(int size, Color color) {
+        return new VectorIcon(size, size, (g2, w, h) -> {
+            g2.setColor(color);
+            g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            Path2D p = new Path2D.Float();
+            p.moveTo(w * 0.22f, h * 0.64f);
+            p.lineTo(w * 0.50f, h * 0.34f);
+            p.lineTo(w * 0.78f, h * 0.64f);
+            g2.draw(p);
+        });
+    }
+
     public static Icon chevronLeft(int size, Color color) {
         return new VectorIcon(size, size, (g2, w, h) -> {
             g2.setColor(color);
@@ -136,6 +148,28 @@ public final class LunenIcons {
                 g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                 g2.draw(heart);
             }
+        });
+    }
+
+    public static Icon trash(int size, Color color) {
+        return new VectorIcon(size, size, (g2, w, h) -> {
+            g2.setColor(color);
+            g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            // Üst kapak çizgisi ve tutamaç
+            g2.drawLine(Math.round(w * 0.16f), Math.round(h * 0.26f), Math.round(w * 0.84f), Math.round(h * 0.26f));
+            g2.draw(new RoundRectangle2D.Float(w * 0.36f, h * 0.12f, w * 0.28f, h * 0.14f, 2, 2));
+            // Gövde
+            Path2D body = new Path2D.Float();
+            body.moveTo(w * 0.24f, h * 0.28f);
+            body.lineTo(w * 0.29f, h * 0.84f);
+            body.quadTo(w * 0.30f, h * 0.90f, w * 0.37f, h * 0.90f);
+            body.lineTo(w * 0.63f, h * 0.90f);
+            body.quadTo(w * 0.70f, h * 0.90f, w * 0.71f, h * 0.84f);
+            body.lineTo(w * 0.76f, h * 0.28f);
+            g2.draw(body);
+            // İç dikey çizgiler
+            g2.drawLine(Math.round(w * 0.42f), Math.round(h * 0.42f), Math.round(w * 0.43f), Math.round(h * 0.76f));
+            g2.drawLine(Math.round(w * 0.58f), Math.round(h * 0.42f), Math.round(w * 0.57f), Math.round(h * 0.76f));
         });
     }
 

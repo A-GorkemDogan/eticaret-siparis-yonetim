@@ -44,7 +44,9 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Çizime uygun 2 adımlı responsive LUNEN Ödeme ekranı:
@@ -230,10 +232,32 @@ public class CheckoutPanel extends JPanel {
             ibanSenderNameField.setText(selectedAddress.getRecipientFullName());
         }
 
-        // Sağ ürün özetini çiz (görsel + dairesel adet rozeti + ad + fiyat)
+        // Sağ ürün özetini çiz (toplama PC paketleri tek satırda gruplanır; checkoutItems tam listeyi korur)
         summaryItemsPanel.removeAll();
-        for (int i = 0; i < checkoutItems.size(); i++) {
-            addFullRow(summaryItemsPanel, buildSummaryItemRow(checkoutItems.get(i)), i, 0, 10);
+        List<CartItem> displayRows = new ArrayList<>();
+        Map<String, List<CartItem>> bundleMap = new LinkedHashMap<>();
+        for (CartItem item : checkoutItems) {
+            if (item.getBundleName() != null && !item.getBundleName().isBlank()) {
+                bundleMap.computeIfAbsent(item.getBundleName(), k -> new ArrayList<>()).add(item);
+            } else {
+                displayRows.add(item);
+            }
+        }
+        for (Map.Entry<String, List<CartItem>> entry : bundleMap.entrySet()) {
+            double total = 0.0;
+            for (CartItem p : entry.getValue()) {
+                total += p.getLineTotal();
+            }
+            CartItem summaryBundle = new CartItem();
+            summaryBundle.setProductName(entry.getKey());
+            summaryBundle.setVariantName("Özel Toplama PC · " + entry.getValue().size() + " Bileşen");
+            summaryBundle.setQuantity(1);
+            summaryBundle.setUnitPrice(total);
+            summaryBundle.setImagePath("images/pc_nova.png");
+            displayRows.add(summaryBundle);
+        }
+        for (int i = 0; i < displayRows.size(); i++) {
+            addFullRow(summaryItemsPanel, buildSummaryItemRow(displayRows.get(i)), i, 0, 10);
         }
         summaryItemsPanel.revalidate();
         summaryItemsPanel.repaint();

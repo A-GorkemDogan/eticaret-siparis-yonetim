@@ -1,10 +1,12 @@
 package com.lunen.ui.auth;
 
 import com.lunen.dao.UserDAO;
+import com.lunen.model.Customer;
 import com.lunen.model.User;
 import com.lunen.security.SessionManager;
 import com.lunen.ui.theme.LunenComponents;
 import com.lunen.ui.theme.LunenFooter;
+import com.lunen.ui.theme.LunenIcons;
 import com.lunen.ui.theme.LunenTheme;
 
 import javax.swing.BorderFactory;
@@ -15,50 +17,75 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
+import javax.swing.JScrollPane;
+import javax.swing.JSeparator;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
-import java.awt.Cursor;
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.GridLayout;
-import java.awt.RenderingHints;
+import java.awt.Insets;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Tek pencere içinde çalışan Giriş Yap / Kayıt Ol paneli.
+ * Tek pencere (SPA / CardLayout) içinde çalışan iki sütunlu Giriş Yap / Kayıt Ol paneli.
+ * Sol sütunda koyu LUNEN marka vitrini (dar pencerede otomatik gizlenir),
+ * sağ sütunda sekmesiz CardLayout ile geçiş yapan Giriş ve Kayıt formları yer alır.
  */
 public class LoginPanel extends JPanel {
 
+    private static final String CARD_LOGIN = "LOGIN";
+    private static final String CARD_REGISTER = "REGISTER";
+    private static final int COMPACT_BREAKPOINT = 760;
+
     private final UserDAO userDAO;
     private final LunenFooter footer = new LunenFooter();
+    private final LunenComponents.ResponsivePageContainer page;
+    private final JScrollPane scrollPane;
+    private final JPanel topBar;
 
     private final JButton backBtn;
-    private final JLabel infoBannerLabel;
-    private final JLabel statusLabel;
+    private final JPanel infoBannerBox;
+    private final JTextArea infoBannerText;
 
-    private final CardLayout modeCards = new CardLayout();
-    private final JPanel modeHost = new JPanel(modeCards);
-    private final JButton loginTabBtn;
-    private final JButton registerTabBtn;
+    private final AuthCardHost centerSection;
+    private final LunenComponents.RoundedPanel shellCard;
+    private final JPanel brandSidePanel;
+    private final JPanel rightColumn;
+    private final CardLayout rightCards;
+    private final JPanel rightCardHost;
 
-    // Giriş alanları
-    private final JTextField loginEmailField = createStyledField();
-    private final JPasswordField loginPassField = createStyledPasswordField();
+    private VerticalFormPanel loginFormPanel;
+    private VerticalFormPanel registerFormPanel;
 
-    // Kayıt alanları
-    private final JTextField regNameField = createStyledField();
-    private final JTextField regEmailField = createStyledField();
-    private final JPasswordField regPassField = createStyledPasswordField();
-    private final JTextField regPhoneField = createStyledField();
-    private final JTextField regAddressField = createStyledField();
+    // Giriş görünümü bileşenleri
+    private JLabel loginMobileBrand;
+    private JTextField loginEmailField;
+    private JPasswordField loginPasswordField;
+    private JTextArea loginStatusArea;
+    private JButton loginSubmitBtn;
 
-    private boolean isLoginMode = true;
+    // Kayıt görünümü bileşenleri
+    private JLabel registerMobileBrand;
+    private JTextField regFullNameField;
+    private JTextField regEmailField;
+    private JTextField regPhoneField;
+    private JPasswordField regPasswordField;
+    private JPasswordField regConfirmField;
+    private JTextArea regErrorArea;
+    private JButton regSubmitBtn;
+
     private Runnable onBack;
     private Consumer<User> onAuthSuccess;
 
@@ -67,320 +94,705 @@ public class LoginPanel extends JPanel {
         setLayout(new BorderLayout());
         setBackground(LunenTheme.BG_PAGE);
 
-        LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
+        page = new LunenComponents.ResponsivePageContainer(1280);
 
-        // Üst geri dön satırı
-        JPanel topBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        // 1. Üst "Mağazaya Dön" geri satırı
+        topBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         topBar.setOpaque(false);
         backBtn = LunenComponents.createBackButton("Mağazaya Dön");
         backBtn.addActionListener(e -> {
-            if (onBack != null) onBack.run();
+            if (onBack != null) {
+                onBack.run();
+            }
         });
         topBar.add(backBtn);
         page.addSection(topBar, 14);
 
-        // Ortalanmış Auth Kartı
-        JPanel centerWrap = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 12));
-        centerWrap.setOpaque(false);
+        // 2. Misafir yönlendirme bilgi bandı (yalnızca yönlendirme mesajı varken görünür)
+        infoBannerText = createWrappingTextArea(LunenTheme.FONT_SMALL_BOLD, LunenTheme.ACCENT);
 
-        JPanel authCard = LunenComponents.createCardPanel(new BorderLayout(0, 16), 28);
-        authCard.setPreferredSize(new Dimension(440, 520));
+        LunenComponents.RoundedPanel bannerInner = new LunenComponents.RoundedPanel(
+                new BorderLayout(), LunenTheme.RADIUS_SM,
+                new Color(0xF3, 0xF0, 0xFF), new Color(0xDD, 0xD6, 0xFE)
+        );
+        bannerInner.setBorder(BorderFactory.createEmptyBorder(9, 12, 9, 12));
+        bannerInner.add(infoBannerText, BorderLayout.CENTER);
 
-        // Başlık + Bilgi Bandı + Sekme Anahtarı
-        JPanel cardHeader = new JPanel();
-        cardHeader.setOpaque(false);
-        cardHeader.setLayout(new BoxLayout(cardHeader, BoxLayout.Y_AXIS));
+        infoBannerBox = new JPanel(new BorderLayout());
+        infoBannerBox.setOpaque(false);
+        infoBannerBox.setBorder(BorderFactory.createEmptyBorder(22, 38, 0, 38));
+        infoBannerBox.add(bannerInner, BorderLayout.CENTER);
+        infoBannerBox.setVisible(false);
 
-        JLabel title = new JLabel("LUNEN Hesabı");
-        title.setFont(new Font("Segoe UI", Font.BOLD, 22));
-        title.setForeground(LunenTheme.TEXT_PRIMARY);
-        title.setAlignmentX(LEFT_ALIGNMENT);
+        // 3. Sol koyu marka vitrini + sağ dinamik CardLayout form alanı
+        brandSidePanel = buildBrandShowcase();
 
-        JLabel subtitle = new JLabel("Siparişlerinize, sepetinize ve favorilerinize erişin.");
-        subtitle.setFont(LunenTheme.FONT_SMALL);
-        subtitle.setForeground(LunenTheme.TEXT_SECONDARY);
-        subtitle.setAlignmentX(LEFT_ALIGNMENT);
+        rightCards = new ActiveOnlyCardLayout();
+        rightCardHost = new JPanel(rightCards);
+        rightCardHost.setOpaque(false);
+        loginFormPanel = buildLoginView();
+        registerFormPanel = buildRegisterView();
+        rightCardHost.add(loginFormPanel, CARD_LOGIN);
+        rightCardHost.add(registerFormPanel, CARD_REGISTER);
 
-        infoBannerLabel = new JLabel();
-        infoBannerLabel.setFont(LunenTheme.FONT_SMALL_BOLD);
-        infoBannerLabel.setForeground(LunenTheme.ACCENT);
-        infoBannerLabel.setBackground(new Color(0xF3, 0xF0, 0xFF));
-        infoBannerLabel.setOpaque(true);
-        infoBannerLabel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(0xDD, 0xD6, 0xFE)),
-                BorderFactory.createEmptyBorder(8, 12, 8, 12)
-        ));
-        infoBannerLabel.setAlignmentX(LEFT_ALIGNMENT);
-        infoBannerLabel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
-        infoBannerLabel.setVisible(false);
+        rightColumn = new JPanel(new BorderLayout(0, 0));
+        rightColumn.setOpaque(false);
+        rightColumn.add(infoBannerBox, BorderLayout.NORTH);
+        rightColumn.add(rightCardHost, BorderLayout.CENTER);
 
-        JPanel tabStrip = new JPanel(new GridLayout(1, 2, 8, 0));
-        tabStrip.setOpaque(false);
-        tabStrip.setAlignmentX(LEFT_ALIGNMENT);
-        tabStrip.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        shellCard = new LunenComponents.RoundedPanel(
+                null, LunenTheme.RADIUS_LG, LunenTheme.BG_CARD, LunenTheme.BORDER
+        );
+        shellCard.add(brandSidePanel);
+        shellCard.add(rightColumn);
 
-        loginTabBtn = createTabButton("Giriş Yap", true);
-        registerTabBtn = createTabButton("Kayıt Ol", false);
-        loginTabBtn.addActionListener(e -> switchMode(true));
-        registerTabBtn.addActionListener(e -> switchMode(false));
-        tabStrip.add(loginTabBtn);
-        tabStrip.add(registerTabBtn);
+        centerSection = new AuthCardHost();
+        centerSection.add(shellCard);
+        page.addSection(centerSection, 28);
 
-        cardHeader.add(title);
-        cardHeader.add(Box.createVerticalStrut(4));
-        cardHeader.add(subtitle);
-        cardHeader.add(Box.createVerticalStrut(12));
-        cardHeader.add(infoBannerLabel);
-        cardHeader.add(Box.createVerticalStrut(12));
-        cardHeader.add(tabStrip);
-
-        // Form içerikleri
-        modeHost.setOpaque(false);
-        modeHost.add(buildLoginForm(), "LOGIN");
-        modeHost.add(buildRegisterForm(), "REGISTER");
-
-        statusLabel = new JLabel(" ", SwingConstants.CENTER);
-        statusLabel.setFont(LunenTheme.FONT_SMALL_BOLD);
-        statusLabel.setForeground(LunenTheme.DANGER);
-
-        authCard.add(cardHeader, BorderLayout.NORTH);
-        authCard.add(modeHost, BorderLayout.CENTER);
-        authCard.add(statusLabel, BorderLayout.SOUTH);
-
-        centerWrap.add(authCard);
-        page.addSection(centerWrap, 24);
+        // 4. Alt Footer
         page.setFooter(footer);
 
-        add(LunenComponents.createCleanScrollPane(page), BorderLayout.CENTER);
+        scrollPane = LunenComponents.createCleanScrollPane(page);
+        scrollPane.getViewport().addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                refreshLayout();
+            }
+        });
+        add(scrollPane, BorderLayout.CENTER);
+        showLoginCard(null, null);
     }
 
-    private JPanel buildLoginForm() {
-        JPanel form = new JPanel();
-        form.setOpaque(false);
-        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+    private VerticalFormPanel buildLoginView() {
+        VerticalFormPanel panel = new VerticalFormPanel(true);
+        panel.setBorder(BorderFactory.createEmptyBorder(28, 38, 28, 38));
 
-        form.add(createFieldGroup("E-posta", loginEmailField));
-        form.add(Box.createVerticalStrut(12));
-        form.add(createFieldGroup("Şifre", loginPassField));
-        form.add(Box.createVerticalStrut(20));
+        loginMobileBrand = createCompactLogoLabel();
+        panel.addRow(loginMobileBrand, 12);
 
-        JButton submitBtn = createAccentSubmitButton("Giriş Yap");
-        submitBtn.addActionListener(e -> handleLogin());
-        loginPassField.addActionListener(e -> handleLogin());
-        form.add(submitBtn);
+        JLabel title = new JLabel("Tekrar Hoş Geldin");
+        title.setFont(LunenTheme.FONT_H1);
+        title.setForeground(LunenTheme.TEXT_PRIMARY);
+        panel.addRow(title, 4);
 
-        form.add(Box.createVerticalStrut(18));
-        JLabel demoHint = new JLabel(
-                "<html><body style='color:#71717A;font-size:10px;'>"
-                        + "Test hesapları: musteri@lunen.com · admin@lunen.com · editor@lunen.com · "
-                        + "katalog@lunen.com · operasyon@lunen.com"
-                        + "</body></html>"
+        JTextArea subtitle = createWrappingTextArea(LunenTheme.FONT_BODY, LunenTheme.TEXT_SECONDARY);
+        subtitle.setText("LUNEN hesabına giriş yap ve alışverişe devam et.");
+        panel.addRow(subtitle, 20);
+
+        panel.addRow(createFieldLabel("E-posta Adresi"), 6);
+        loginEmailField = createCompactTextField("ornek@lunen.com");
+        loginEmailField.addActionListener(e -> loginPasswordField.requestFocusInWindow());
+        panel.addRow(loginEmailField, 14);
+
+        panel.addRow(createFieldLabel("Şifre"), 6);
+        loginPasswordField = createCompactPasswordField("••••••••");
+        loginPasswordField.addActionListener(e -> handleLogin());
+        panel.addRow(loginPasswordField, 10);
+
+        loginStatusArea = createWrappingTextArea(LunenTheme.FONT_SMALL_BOLD, LunenTheme.DANGER);
+        loginStatusArea.setVisible(false);
+        panel.addRow(loginStatusArea, 10);
+
+        loginSubmitBtn = LunenComponents.createPrimaryButton("Giriş Yap");
+        loginSubmitBtn.setPreferredSize(new Dimension(120, 42));
+        loginSubmitBtn.setMinimumSize(new Dimension(120, 42));
+        loginSubmitBtn.addActionListener(e -> handleLogin());
+        panel.addRow(loginSubmitBtn, 12);
+
+        JTextArea demoHint = createWrappingTextArea(new Font("Segoe UI", Font.PLAIN, 11), LunenTheme.TEXT_MUTED);
+        demoHint.setText("Test hesapları: musteri@lunen.com · admin@lunen.com · editor@lunen.com · katalog@lunen.com · operasyon@lunen.com");
+        panel.addRow(demoHint, 16);
+
+        JSeparator sep = new JSeparator();
+        sep.setForeground(LunenTheme.BORDER);
+        sep.setPreferredSize(new Dimension(100, 1));
+        panel.addRow(sep, 16);
+
+        JButton goToRegisterBtn = LunenComponents.createSecondaryButton("Hesabın yok mu? Yeni Hesap Oluştur");
+        goToRegisterBtn.setPreferredSize(new Dimension(120, 40));
+        goToRegisterBtn.setMinimumSize(new Dimension(120, 40));
+        goToRegisterBtn.addActionListener(e -> showRegisterCard());
+        panel.addRow(goToRegisterBtn, 0);
+
+        return panel;
+    }
+
+    private VerticalFormPanel buildRegisterView() {
+        VerticalFormPanel panel = new VerticalFormPanel(true);
+        panel.setBorder(BorderFactory.createEmptyBorder(24, 38, 28, 38));
+
+        JPanel topRow = new JPanel(new BorderLayout());
+        topRow.setOpaque(false);
+        JButton backToLoginBtn = LunenComponents.createBackButton("Giriş ekranına dön");
+        backToLoginBtn.addActionListener(e -> showLoginCard(null, null));
+        registerMobileBrand = createCompactLogoLabel();
+        topRow.add(backToLoginBtn, BorderLayout.WEST);
+        topRow.add(registerMobileBrand, BorderLayout.EAST);
+        panel.addRow(topRow, 10);
+
+        JLabel title = new JLabel("Yeni Hesap Oluştur");
+        title.setFont(LunenTheme.FONT_H2);
+        title.setForeground(LunenTheme.TEXT_PRIMARY);
+        panel.addRow(title, 3);
+
+        JTextArea subtitle = createWrappingTextArea(LunenTheme.FONT_SMALL, LunenTheme.TEXT_SECONDARY);
+        subtitle.setText("Favorilerini kaydet, siparişlerini takip et ve kendi PC'ni topla.");
+        panel.addRow(subtitle, 16);
+
+        panel.addRow(createFieldLabel("Ad Soyad *"), 5);
+        regFullNameField = createCompactTextField("Adınız ve soyadınız");
+        panel.addRow(regFullNameField, 11);
+
+        panel.addRow(createFieldLabel("E-posta *"), 5);
+        regEmailField = createCompactTextField("ornek@eposta.com");
+        panel.addRow(regEmailField, 11);
+
+        panel.addRow(createFieldLabel("Telefon (opsiyonel)"), 5);
+        regPhoneField = createCompactTextField("05XX XXX XX XX");
+        panel.addRow(regPhoneField, 11);
+
+        // Yan yana 2 sütunlu şifre alanı
+        JPanel passRow = new JPanel(new GridLayout(1, 2, 12, 0));
+        passRow.setOpaque(false);
+
+        JPanel p1Col = new JPanel(new BorderLayout(0, 5));
+        p1Col.setOpaque(false);
+        p1Col.add(createFieldLabel("Şifre *"), BorderLayout.NORTH);
+        regPasswordField = createCompactPasswordField("En az 6 karakter");
+        p1Col.add(regPasswordField, BorderLayout.CENTER);
+
+        JPanel p2Col = new JPanel(new BorderLayout(0, 5));
+        p2Col.setOpaque(false);
+        p2Col.add(createFieldLabel("Şifre Tekrar *"), BorderLayout.NORTH);
+        regConfirmField = createCompactPasswordField("Şifreyi tekrar girin");
+        regConfirmField.addActionListener(e -> handleRegister());
+        p2Col.add(regConfirmField, BorderLayout.CENTER);
+
+        passRow.add(p1Col);
+        passRow.add(p2Col);
+        panel.addRow(passRow, 12);
+
+        regErrorArea = createWrappingTextArea(LunenTheme.FONT_SMALL_BOLD, LunenTheme.DANGER);
+        regErrorArea.setVisible(false);
+        panel.addRow(regErrorArea, 10);
+
+        regSubmitBtn = LunenComponents.createPrimaryButton("Hesap Oluştur");
+        regSubmitBtn.setPreferredSize(new Dimension(120, 42));
+        regSubmitBtn.setMinimumSize(new Dimension(120, 42));
+        regSubmitBtn.addActionListener(e -> handleRegister());
+        panel.addRow(regSubmitBtn, 0);
+
+        return panel;
+    }
+
+    private JPanel buildBrandShowcase() {
+        LunenComponents.RoundedPanel panel = new LunenComponents.RoundedPanel(
+                new BorderLayout(0, 20), LunenTheme.RADIUS_LG, LunenTheme.PRIMARY, null
         );
-        demoHint.setAlignmentX(LEFT_ALIGNMENT);
-        form.add(demoHint);
-        form.add(Box.createVerticalGlue());
-        return form;
+        panel.setBorder(BorderFactory.createEmptyBorder(34, 30, 30, 30));
+
+        JLabel brand = new JLabel("LUNEN", LunenIcons.logo(28, LunenTheme.ACCENT), JLabel.LEFT);
+        brand.setFont(new Font("Segoe UI", Font.BOLD, 24));
+        brand.setForeground(Color.WHITE);
+        brand.setIconTextGap(10);
+
+        JPanel middle = new JPanel();
+        middle.setOpaque(false);
+        middle.setLayout(new BoxLayout(middle, BoxLayout.Y_AXIS));
+
+        JLabel headline = new JLabel("<html><body style='width:240px'>Oyuncu Ekipmanları ve Özel Sistem Toplama</body></html>");
+        headline.setFont(new Font("Segoe UI", Font.BOLD, 20));
+        headline.setForeground(Color.WHITE);
+        headline.setAlignmentX(LEFT_ALIGNMENT);
+
+        JLabel desc = new JLabel("<html><body style='width:240px'>Dinamik ürün varyantları, 6 bileşenli PC toplama motoru ve şeffaf sipariş takibi tek uygulamada.</body></html>");
+        desc.setFont(LunenTheme.FONT_BODY);
+        desc.setForeground(new Color(0xD4, 0xD4, 0xD8));
+        desc.setBorder(BorderFactory.createEmptyBorder(12, 0, 22, 0));
+        desc.setAlignmentX(LEFT_ALIGNMENT);
+
+        middle.add(headline);
+        middle.add(desc);
+        middle.add(createFeatureBullet("1.500 TL ve üzeri siparişlerde ücretsiz kargo"));
+        middle.add(Box.createVerticalStrut(8));
+        middle.add(createFeatureBullet("6 temel parçayla anlık özel PC konfigürasyonu"));
+        middle.add(Box.createVerticalStrut(8));
+        middle.add(createFeatureBullet("Kayıtlı adres defteri ve doğrulanmış yorumlar"));
+
+        JLabel footerNote = new JLabel("LUNEN Desktop Store · v1.0");
+        footerNote.setFont(LunenTheme.FONT_SMALL);
+        footerNote.setForeground(new Color(0xA1, 0xA1, 0xAA));
+
+        panel.add(brand, BorderLayout.NORTH);
+        panel.add(middle, BorderLayout.CENTER);
+        panel.add(footerNote, BorderLayout.SOUTH);
+        return panel;
     }
 
-    private JPanel buildRegisterForm() {
-        JPanel form = new JPanel();
-        form.setOpaque(false);
-        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+    private void showLoginCard(String prefillEmail, String successMessage) {
+        rightCards.show(rightCardHost, CARD_LOGIN);
 
-        form.add(createFieldGroup("Ad Soyad", regNameField));
-        form.add(Box.createVerticalStrut(8));
-        form.add(createFieldGroup("E-posta", regEmailField));
-        form.add(Box.createVerticalStrut(8));
-        form.add(createFieldGroup("Şifre (en az 6 karakter)", regPassField));
-        form.add(Box.createVerticalStrut(8));
-        form.add(createFieldGroup("Telefon (opsiyonel)", regPhoneField));
-        form.add(Box.createVerticalStrut(8));
-        form.add(createFieldGroup("Adres (opsiyonel)", regAddressField));
-        form.add(Box.createVerticalStrut(14));
+        if (prefillEmail != null) {
+            loginEmailField.setText(prefillEmail);
+            loginPasswordField.setText("");
+            SwingUtilities.invokeLater(() -> loginPasswordField.requestFocusInWindow());
+        }
+        if (successMessage != null && !successMessage.isBlank()) {
+            setStatusMessage(loginStatusArea, successMessage, LunenTheme.SUCCESS);
+        } else {
+            setStatusMessage(loginStatusArea, null, LunenTheme.DANGER);
+        }
+        refreshLayout();
+    }
 
-        JButton submitBtn = createAccentSubmitButton("Hesap Oluştur");
-        submitBtn.addActionListener(e -> handleRegister());
-        form.add(submitBtn);
-        form.add(Box.createVerticalGlue());
-        return form;
+    private void showRegisterCard() {
+        setStatusMessage(regErrorArea, null, LunenTheme.DANGER);
+        regPasswordField.setText("");
+        regConfirmField.setText("");
+        rightCards.show(rightCardHost, CARD_REGISTER);
+        refreshLayout();
+        SwingUtilities.invokeLater(() -> regFullNameField.requestFocusInWindow());
     }
 
     private void handleLogin() {
+        setStatusMessage(loginStatusArea, null, LunenTheme.DANGER);
+
         String email = loginEmailField.getText().trim();
-        String password = new String(loginPassField.getPassword());
+        String password = new String(loginPasswordField.getPassword());
 
         if (email.isEmpty() || password.isEmpty()) {
-            showStatus("Lütfen e-posta ve şifrenizi girin.", true);
-            return;
-        }
-
-        // Not: UserDAO metodun farklı isimdeyse (örn. authenticate) bu tek satırı ona göre uyarla
-        User user = userDAO.authenticate(email, password);
-        if (user == null) {
-            showStatus("E-posta veya şifre hatalı.", true);
-            return;
-        }
-
-        SessionManager.getInstance().login(user);
-        loginPassField.setText("");
-        showStatus(" ", false);
-        if (onAuthSuccess != null) {
-            onAuthSuccess.accept(user);
-        }
-    }
-
-    private void handleRegister() {
-        String fullName = regNameField.getText().trim();
-        String email = regEmailField.getText().trim();
-        String password = new String(regPassField.getPassword());
-        String phone = regPhoneField.getText().trim();
-        String address = regAddressField.getText().trim();
-
-        if (fullName.isEmpty() || email.isEmpty() || password.length() < 6) {
-            showStatus("Ad soyad, geçerli e-posta ve en az 6 karakterli şifre zorunludur.", true);
+            setStatusMessage(loginStatusArea, "Lütfen e-posta ve şifre alanlarını doldurun.", LunenTheme.DANGER);
+            refreshLayout();
             return;
         }
 
         try {
-            // Not: UserDAO.register dönüş tipi projende farklıysa (boolean / User) bu satırı LoginFrame'dekiyle eşleştir
-            User created = userDAO.registerCustomer(fullName, email, password, phone, address);
-            if (created == null) {
-                showStatus("Bu e-posta adresi zaten kayıtlı olabilir.", true);
+            User user = userDAO.authenticate(email, password);
+            if (user == null) {
+                setStatusMessage(loginStatusArea, "E-posta veya şifre hatalı.", LunenTheme.DANGER);
+                loginPasswordField.setText("");
+                loginPasswordField.requestFocusInWindow();
+                refreshLayout();
                 return;
             }
-            SessionManager.getInstance().login(created);
-            regPassField.setText("");
-            showStatus(" ", false);
+
+            SessionManager.getInstance().login(user);
+            loginPasswordField.setText("");
+            setStatusMessage(loginStatusArea, null, LunenTheme.DANGER);
             if (onAuthSuccess != null) {
-                onAuthSuccess.accept(created);
+                onAuthSuccess.accept(user);
             }
         } catch (Exception ex) {
-            showStatus(ex.getMessage() != null ? ex.getMessage() : "Kayıt sırasında hata oluştu.", true);
+            setStatusMessage(loginStatusArea, "Giriş yapılırken beklenmeyen bir sorun oluştu.", LunenTheme.DANGER);
+            refreshLayout();
         }
     }
 
-    /** Paneli açarken isteğe bağlı yönlendirme mesajı (örn. "Sepete eklemek için giriş yapın") gösterir. */
+    private void handleRegister() {
+        setStatusMessage(regErrorArea, null, LunenTheme.DANGER);
+
+        String fullName = regFullNameField.getText().trim();
+        String email = regEmailField.getText().trim();
+        String phone = regPhoneField.getText().trim();
+        String pass = new String(regPasswordField.getPassword());
+        String confirm = new String(regConfirmField.getPassword());
+
+        if (!pass.equals(confirm)) {
+            setStatusMessage(regErrorArea, "Girilen şifreler birbiriyle eşleşmiyor.", LunenTheme.DANGER);
+            refreshLayout();
+            return;
+        }
+
+        try {
+            Customer created = userDAO.registerCustomer(fullName, email, pass, phone, "");
+            regFullNameField.setText("");
+            regEmailField.setText("");
+            regPhoneField.setText("");
+            regPasswordField.setText("");
+            regConfirmField.setText("");
+            showLoginCard(created.getEmail(), "Hesabınız oluşturuldu! Şimdi şifrenizle giriş yapabilirsiniz.");
+        } catch (IllegalArgumentException ex) {
+            setStatusMessage(regErrorArea, ex.getMessage(), LunenTheme.DANGER);
+            refreshLayout();
+        } catch (Exception ex) {
+            setStatusMessage(regErrorArea, "Kayıt işlemi tamamlanamadı. Lütfen tekrar deneyin.", LunenTheme.DANGER);
+            refreshLayout();
+        }
+    }
+
+    /**
+     * Paneli açarken isteğe bağlı yönlendirme mesajı (örn. "Sepetinizi görüntülemek için giriş yapmanız gerekiyor.")
+     * ve dinamik geri butonu metnini ayarlar.
+     */
     public void prepareForOpen(String infoMessage, String backButtonText) {
-        if (infoMessage != null && !infoMessage.isBlank()) {
-            infoBannerLabel.setText(infoMessage);
-            infoBannerLabel.setVisible(true);
+        boolean hasBanner = infoMessage != null && !infoMessage.isBlank();
+        if (hasBanner) {
+            infoBannerText.setText(infoMessage.trim());
+            infoBannerBox.setVisible(true);
         } else {
-            infoBannerLabel.setVisible(false);
+            infoBannerText.setText("");
+            infoBannerBox.setVisible(false);
         }
+
+        loginFormPanel.setBorder(BorderFactory.createEmptyBorder(hasBanner ? 14 : 28, 38, 28, 38));
+        registerFormPanel.setBorder(BorderFactory.createEmptyBorder(hasBanner ? 14 : 24, 38, 28, 38));
+
         backBtn.setText(backButtonText != null && !backButtonText.isBlank() ? backButtonText : "Mağazaya Dön");
-        statusLabel.setText(" ");
-        loginPassField.setText("");
-        regPassField.setText("");
-        switchMode(true);
+        loginPasswordField.setText("");
+        regPasswordField.setText("");
+        regConfirmField.setText("");
+        showLoginCard(null, null);
     }
 
-    private void switchMode(boolean loginMode) {
-        this.isLoginMode = loginMode;
-        modeCards.show(modeHost, loginMode ? "LOGIN" : "REGISTER");
-        statusLabel.setText(" ");
-        loginTabBtn.repaint();
-        registerTabBtn.repaint();
+    private void refreshLayout() {
+        loginFormPanel.revalidate();
+        registerFormPanel.revalidate();
+        rightCardHost.revalidate();
+        rightColumn.revalidate();
+        shellCard.revalidate();
+        centerSection.revalidate();
+        page.revalidate();
+        revalidate();
+        repaint();
     }
 
-    private void showStatus(String msg, boolean error) {
-        statusLabel.setForeground(error ? LunenTheme.DANGER : LunenTheme.SUCCESS);
-        statusLabel.setText(msg);
+    private static void setStatusMessage(JTextArea area, String text, Color color) {
+        area.setForeground(color);
+        if (text == null || text.isBlank()) {
+            area.setText("");
+            area.setVisible(false);
+        } else {
+            area.setText(text.trim());
+            area.setVisible(true);
+        }
     }
 
-    private JPanel createFieldGroup(String labelText, JComponent field) {
-        JPanel group = new JPanel();
-        group.setOpaque(false);
-        group.setLayout(new BoxLayout(group, BoxLayout.Y_AXIS));
-        group.setAlignmentX(LEFT_ALIGNMENT);
+    private static JTextArea createWrappingTextArea(Font font, Color fg) {
+        JTextArea area = new JTextArea();
+        area.setEditable(false);
+        area.setFocusable(false);
+        area.setOpaque(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setFont(font);
+        area.setForeground(fg);
+        area.setHighlighter(null);
+        area.setBorder(BorderFactory.createEmptyBorder());
+        return area;
+    }
 
-        JLabel lbl = new JLabel(labelText);
+    private JTextField createCompactTextField(String placeholder) {
+        JTextField f = LunenComponents.createTextField(placeholder);
+        f.setPreferredSize(new Dimension(100, 38));
+        f.setMinimumSize(new Dimension(80, 38));
+        return f;
+    }
+
+    private JPasswordField createCompactPasswordField(String placeholder) {
+        JPasswordField f = LunenComponents.createPasswordField(placeholder);
+        f.setPreferredSize(new Dimension(100, 38));
+        f.setMinimumSize(new Dimension(80, 38));
+        return f;
+    }
+
+    private JLabel createCompactLogoLabel() {
+        JLabel lbl = new JLabel("LUNEN", LunenIcons.logo(20, LunenTheme.PRIMARY), JLabel.LEFT);
+        lbl.setFont(LunenTheme.FONT_H3);
+        lbl.setForeground(LunenTheme.PRIMARY);
+        lbl.setIconTextGap(8);
+        lbl.setVisible(false);
+        return lbl;
+    }
+
+    private JLabel createFeatureBullet(String text) {
+        JLabel lbl = new JLabel(text, LunenIcons.chevronRight(12, new Color(0xA5, 0xB4, 0xFC)), JLabel.LEFT);
+        lbl.setIconTextGap(8);
+        lbl.setFont(LunenTheme.FONT_SMALL);
+        lbl.setForeground(new Color(0xE4, 0xE4, 0xE7));
+        lbl.setAlignmentX(LEFT_ALIGNMENT);
+        return lbl;
+    }
+
+    private JLabel createFieldLabel(String text) {
+        JLabel lbl = new JLabel(text);
         lbl.setFont(LunenTheme.FONT_SMALL_BOLD);
         lbl.setForeground(LunenTheme.TEXT_PRIMARY);
-        lbl.setAlignmentX(LEFT_ALIGNMENT);
-
-        field.setAlignmentX(LEFT_ALIGNMENT);
-        field.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
-        field.setPreferredSize(new Dimension(380, 36));
-
-        group.add(lbl);
-        group.add(Box.createVerticalStrut(4));
-        group.add(field);
-        return group;
+        return lbl;
     }
 
-    private static JTextField createStyledField() {
-        JTextField tf = new JTextField();
-        tf.setFont(LunenTheme.FONT_BODY);
-        tf.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(LunenTheme.BORDER_STRONG),
-                BorderFactory.createEmptyBorder(6, 10, 6, 10)
-        ));
-        return tf;
+    public LunenFooter getFooter() {
+        return footer;
     }
 
-    private static JPasswordField createStyledPasswordField() {
-        JPasswordField pf = new JPasswordField();
-        pf.setFont(LunenTheme.FONT_BODY);
-        pf.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(LunenTheme.BORDER_STRONG),
-                BorderFactory.createEmptyBorder(6, 10, 6, 10)
-        ));
-        return pf;
+    public void setOnBack(Runnable onBack) {
+        this.onBack = onBack;
     }
 
-    private JButton createTabButton(String text, boolean forLogin) {
-        JButton btn = new JButton(text) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                boolean active = (forLogin == isLoginMode);
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(active ? LunenTheme.PRIMARY : LunenTheme.BG_PAGE);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
-                if (!active) {
-                    g2.setColor(LunenTheme.BORDER);
-                    g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 10, 10);
+    public void setOnAuthSuccess(Consumer<User> onAuthSuccess) {
+        this.onAuthSuccess = onAuthSuccess;
+    }
+
+    /**
+     * Dikey form satırlarını hedef genişliğe göre asla kırpmadan ve GridBagLayout minimumSize çökmesine
+     * girmeden dizen, görünmeyen bileşenlerin boşluklarını sıfırlayan özel form konteyneri.
+     */
+    private static class VerticalFormPanel extends JPanel {
+        private final List<JComponent> rows = new ArrayList<>();
+        private final List<Integer> bottomGaps = new ArrayList<>();
+        private final boolean centerVerticallyWhenExtraSpace;
+
+        VerticalFormPanel(boolean centerVerticallyWhenExtraSpace) {
+            super(null);
+            this.centerVerticallyWhenExtraSpace = centerVerticallyWhenExtraSpace;
+            setOpaque(false);
+        }
+
+        void addRow(JComponent comp, int bottomGap) {
+            rows.add(comp);
+            bottomGaps.add(bottomGap);
+            add(comp);
+        }
+
+        private int resolveInnerWidth() {
+            Insets in = getInsets();
+            int w = getWidth();
+            if (w <= 0 && getParent() != null) {
+                w = getParent().getWidth();
+            }
+            if (w <= 0) {
+                w = 480;
+            }
+            return Math.max(120, w - in.left - in.right);
+        }
+
+        private int computeContentHeight(int innerW) {
+            int total = 0;
+            int lastVisibleIndex = -1;
+            for (int i = 0; i < rows.size(); i++) {
+                if (rows.get(i).isVisible()) {
+                    lastVisibleIndex = i;
                 }
-                g2.dispose();
-                setForeground(active ? Color.WHITE : LunenTheme.TEXT_PRIMARY);
-                super.paintComponent(g);
             }
-        };
-        btn.setFont(LunenTheme.FONT_SMALL_BOLD);
-        btn.setOpaque(false);
-        btn.setContentAreaFilled(false);
-        btn.setBorderPainted(false);
-        btn.setFocusPainted(false);
-        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        return btn;
+            for (int i = 0; i < rows.size(); i++) {
+                JComponent comp = rows.get(i);
+                if (!comp.isVisible()) {
+                    continue;
+                }
+                if (comp.getWidth() != innerW || comp.getHeight() <= 0) {
+                    comp.setSize(innerW, Math.max(1, comp.getHeight()));
+                }
+                int ch = Math.max(comp.getPreferredSize().height, comp.getMinimumSize().height);
+                total += ch;
+                if (i != lastVisibleIndex) {
+                    total += bottomGaps.get(i);
+                }
+            }
+            return total;
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            Insets in = getInsets();
+            int innerW = resolveInnerWidth();
+            int contentH = computeContentHeight(innerW);
+            return new Dimension(innerW + in.left + in.right, contentH + in.top + in.bottom);
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public void doLayout() {
+            Insets in = getInsets();
+            int innerW = resolveInnerWidth();
+            int contentH = computeContentHeight(innerW);
+            int availContentH = getHeight() - in.top - in.bottom;
+            int extraOffset = (centerVerticallyWhenExtraSpace && availContentH > contentH)
+                    ? (availContentH - contentH) / 2
+                    : 0;
+
+            int y = in.top + extraOffset;
+            for (int i = 0; i < rows.size(); i++) {
+                JComponent comp = rows.get(i);
+                if (!comp.isVisible()) {
+                    continue;
+                }
+                if (comp.getWidth() != innerW || comp.getHeight() <= 0) {
+                    comp.setSize(innerW, Math.max(1, comp.getHeight()));
+                }
+                int ch = Math.max(comp.getPreferredSize().height, comp.getMinimumSize().height);
+                comp.setBounds(in.left, y, innerW, ch);
+                comp.doLayout();
+                y += ch + bottomGaps.get(i);
+            }
+        }
     }
 
-    private JButton createAccentSubmitButton(String text) {
-        JButton btn = new JButton(text) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(getModel().isRollover() ? LunenTheme.ACCENT.darker() : LunenTheme.ACCENT);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
-                g2.dispose();
-                super.paintComponent(g);
+    /**
+     * Yalnızca o an görünür olan (LOGIN veya REGISTER) kartın yüksekliğini baz alan CardLayout.
+     */
+    private static class ActiveOnlyCardLayout extends CardLayout {
+        @Override
+        public Dimension preferredLayoutSize(Container parent) {
+            synchronized (parent.getTreeLock()) {
+                Insets insets = parent.getInsets();
+                Component active = findVisibleChild(parent);
+                if (active != null) {
+                    active.setSize(Math.max(120, parent.getWidth() - insets.left - insets.right), active.getHeight());
+                    Dimension d = active.getPreferredSize();
+                    return new Dimension(
+                            d.width + insets.left + insets.right,
+                            d.height + insets.top + insets.bottom
+                    );
+                }
+                return super.preferredLayoutSize(parent);
             }
-        };
-        btn.setFont(LunenTheme.FONT_BODY_BOLD);
-        btn.setForeground(Color.WHITE);
-        btn.setOpaque(false);
-        btn.setContentAreaFilled(false);
-        btn.setBorderPainted(false);
-        btn.setFocusPainted(false);
-        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btn.setAlignmentX(LEFT_ALIGNMENT);
-        btn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
-        btn.setPreferredSize(new Dimension(380, 42));
-        return btn;
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(Container parent) {
+            return preferredLayoutSize(parent);
+        }
+
+        private Component findVisibleChild(Container parent) {
+            for (int i = 0; i < parent.getComponentCount(); i++) {
+                Component c = parent.getComponent(i);
+                if (c.isVisible()) {
+                    return c;
+                }
+            }
+            return parent.getComponentCount() > 0 ? parent.getComponent(0) : null;
+        }
     }
 
-    public LunenFooter getFooter() { return footer; }
-    public void setOnBack(Runnable onBack) { this.onBack = onBack; }
-    public void setOnAuthSuccess(Consumer<User> onAuthSuccess) { this.onAuthSuccess = onAuthSuccess; }
+    /**
+     * İki sütunlu giriş/kayıt kartını geniş ekranda max 900px, dar ekranda (<760px) sol vitrini gizleyerek
+     * max 460px genişlikte ortalayan ve yüksekliği içeriğe göre kırpılmasız hesaplayan responsive sarmalayıcı.
+     */
+    private class AuthCardHost extends JPanel {
+
+        AuthCardHost() {
+            super(null);
+            setOpaque(false);
+        }
+
+        private void syncCompactVisibility(boolean compact) {
+            if (brandSidePanel.isVisible() == compact) {
+                brandSidePanel.setVisible(!compact);
+            }
+            if (loginMobileBrand.isVisible() != compact) {
+                loginMobileBrand.setVisible(compact);
+            }
+            if (registerMobileBrand.isVisible() != compact) {
+                registerMobileBrand.setVisible(compact);
+            }
+        }
+
+        private int computeRightColumnHeight(int rightWidth) {
+            int totalH = 0;
+            if (infoBannerBox.isVisible()) {
+                int textAvailW = Math.max(120, rightWidth - 76 - 24);
+                if (infoBannerText.getWidth() != textAvailW || infoBannerText.getHeight() <= 0) {
+                    infoBannerText.setSize(textAvailW, Math.max(1, infoBannerText.getHeight()));
+                }
+                infoBannerBox.setSize(rightWidth, Math.max(1, infoBannerBox.getHeight()));
+                totalH += infoBannerBox.getPreferredSize().height;
+            }
+            rightCardHost.setSize(rightWidth, Math.max(1, rightCardHost.getHeight()));
+            totalH += rightCardHost.getPreferredSize().height;
+            return totalH;
+        }
+
+        private int resolveStageHeight(int cardH) {
+            int minStageH = cardH + 24;
+            if (scrollPane == null || scrollPane.getViewport() == null) {
+                return minStageH;
+            }
+            int viewportH = scrollPane.getViewport().getHeight();
+            if (viewportH <= 0) {
+                return minStageH;
+            }
+            // ResponsivePageContainer: 20px üst boşluk + topBar + 14px + centerSection + 28px + 24px + footer
+            int topOverhead = 20 + topBar.getPreferredSize().height + 14;
+            int bottomOverhead = 28 + 24 + footer.getPreferredSize().height;
+            int availStageH = viewportH - topOverhead - bottomOverhead;
+            return Math.max(minStageH, availStageH);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            int availW = getWidth();
+            if (availW <= 0 && getParent() != null) {
+                availW = getParent().getWidth();
+            }
+            if (availW <= 0) {
+                availW = 960;
+            }
+
+            boolean compact = availW < COMPACT_BREAKPOINT;
+            syncCompactVisibility(compact);
+
+            int cardW = compact ? Math.min(460, availW) : Math.min(900, availW);
+            int cardH;
+
+            if (compact) {
+                cardH = computeRightColumnHeight(cardW);
+            } else {
+                int leftW = (int) Math.round(cardW * 0.44);
+                int rightW = cardW - leftW;
+                brandSidePanel.setSize(leftW, Math.max(1, brandSidePanel.getHeight()));
+                int leftH = Math.max(520, brandSidePanel.getPreferredSize().height);
+                int rightH = computeRightColumnHeight(rightW);
+                cardH = Math.max(leftH, rightH);
+            }
+
+            return new Dimension(availW, resolveStageHeight(cardH));
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public void doLayout() {
+            int availW = getWidth();
+            if (availW <= 0) {
+                return;
+            }
+
+            boolean compact = availW < COMPACT_BREAKPOINT;
+            syncCompactVisibility(compact);
+
+            int cardW = compact ? Math.min(460, availW) : Math.min(900, availW);
+            int cardX = Math.max(0, (availW - cardW) / 2);
+
+            if (compact) {
+                int cardH = computeRightColumnHeight(cardW);
+                int cardY = Math.max(12, (getHeight() - cardH) / 2);
+                shellCard.setBounds(cardX, cardY, cardW, cardH);
+                rightColumn.setBounds(0, 0, cardW, cardH);
+                rightColumn.doLayout();
+                shellCard.validate();
+            } else {
+                int leftW = (int) Math.round(cardW * 0.44);
+                int rightW = cardW - leftW;
+                brandSidePanel.setSize(leftW, Math.max(1, brandSidePanel.getHeight()));
+                int leftH = Math.max(520, brandSidePanel.getPreferredSize().height);
+                int rightH = computeRightColumnHeight(rightW);
+                int cardH = Math.max(leftH, rightH);
+                int cardY = Math.max(12, (getHeight() - cardH) / 2);
+
+                shellCard.setBounds(cardX, cardY, cardW, cardH);
+                brandSidePanel.setBounds(0, 0, leftW, cardH);
+                brandSidePanel.doLayout();
+                rightColumn.setBounds(leftW, 0, rightW, cardH);
+                rightColumn.doLayout();
+                shellCard.validate();
+            }
+        }
+    }
 }

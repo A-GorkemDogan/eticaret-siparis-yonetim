@@ -184,6 +184,8 @@ public class LunenHeader extends JPanel {
         loginBtn.setFocusPainted(false);
         loginBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         loginBtn.setPreferredSize(new Dimension(96, 36));
+        loginBtn.setMinimumSize(new Dimension(96, 36));
+        loginBtn.setMaximumSize(new Dimension(96, 36));
         loginBtn.addActionListener(e -> {
             if (onLoginClick != null) onLoginClick.run();
         });
@@ -191,6 +193,7 @@ public class LunenHeader extends JPanel {
         authSlot.setOpaque(false);
         authSlot.add(profileBtn, "PROFILE");
         authSlot.add(loginBtn, "LOGIN");
+        setGuestMode(false);
 
         rightGroup.add(searchField);
         rightGroup.add(Box.createHorizontalStrut(10));
@@ -205,8 +208,14 @@ public class LunenHeader extends JPanel {
 
     public void setGuestMode(boolean guest) {
         authSlotLayout.show(authSlot, guest ? "LOGIN" : "PROFILE");
+        Dimension target = guest ? loginBtn.getPreferredSize() : profileBtn.getPreferredSize();
+        authSlot.setPreferredSize(target);
+        authSlot.setMinimumSize(target);
+        authSlot.setMaximumSize(target);
         authSlot.revalidate();
-        authSlot.repaint();
+        rightGroup.revalidate();
+        revalidate();
+        repaint();
     }
 
     public void setOnLoginClick(Runnable onLoginClick) {
@@ -592,15 +601,19 @@ public class LunenHeader extends JPanel {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int d = Math.min(getWidth(), getHeight()) - 2;
+                int x = (getWidth() - d) / 2;
+                int y = (getHeight() - d) / 2;
                 g2.setColor(getModel().isRollover() ? LunenTheme.BG_HOVER : LunenTheme.BG_CARD);
-                g2.fillOval(1, 1, getWidth() - 2, getHeight() - 2);
+                g2.fillOval(x, y, d, d);
                 g2.setColor(LunenTheme.BORDER_STRONG);
-                g2.drawOval(1, 1, getWidth() - 2, getHeight() - 2);
+                g2.drawOval(x, y, d, d);
                 g2.dispose();
                 super.paintComponent(g);
             }
         };
         btn.setPreferredSize(new Dimension(36, 36));
+        btn.setMinimumSize(new Dimension(36, 36));
         btn.setMaximumSize(new Dimension(36, 36));
         btn.setContentAreaFilled(false);
         btn.setBorderPainted(false);

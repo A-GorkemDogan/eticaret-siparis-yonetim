@@ -36,6 +36,11 @@ public class DatabaseInitializer {
                 executeSqlScript(conn, "/db/seed.sql");
             }
 
+            // 4. Mevcut veritabanlarında banners tablosu henüz boşsa başlangıç banner'larını yükle
+            if (isTableEmpty(conn, "banners")) {
+                seedDefaultBanners(conn);
+            }
+
         } catch (Exception e) {
             throw new RuntimeException("Veritabanı başlatılırken hata oluştu: " + e.getMessage(), e);
         }
@@ -113,6 +118,72 @@ public class DatabaseInitializer {
                 "Karakaş Mah. Kırklareli Merkez",
                 "CUSTOMER"
         );
+        insertUserIfNotExists(
+                conn,
+                "Selin Demir",
+                "editor@lunen.com",
+                "Admin123!",
+                "05320000010",
+                "LUNEN Merkez",
+                "EDITOR"
+        );
+        insertUserIfNotExists(
+                conn,
+                "Kaan Yılmaz",
+                "katalog@lunen.com",
+                "Admin123!",
+                "05320000011",
+                "LUNEN Merkez",
+                "PRODUCT_MANAGER"
+        );
+        insertUserIfNotExists(
+                conn,
+                "Mert Kaya",
+                "operasyon@lunen.com",
+                "Admin123!",
+                "05320000012",
+                "LUNEN Depo",
+                "ORDER_OPERATOR"
+        );
+    }
+
+    private static void seedDefaultBanners(Connection conn) throws SQLException {
+        String sql = "INSERT OR IGNORE INTO banners "
+                   + "(id, title, subtitle, image_path, target_type, target_id, display_order, is_active, created_by) "
+                   + "VALUES (?, ?, ?, ?, ?, ?, ?, 1, (SELECT id FROM users WHERE email = ? LIMIT 1))";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, 1);
+            ps.setString(2, "KENDİ PC'Nİ TOPLA");
+            ps.setString(3, "6 temel bileşeni özgürce seç, anlık fiyatla kendi oyun sistemini oluştur.");
+            ps.setString(4, "images/banner_pc.png");
+            ps.setString(5, "PC_BUILDER");
+            ps.setNull(6, java.sql.Types.INTEGER);
+            ps.setInt(7, 1);
+            ps.setString(8, "editor@lunen.com");
+            ps.addBatch();
+
+            ps.setInt(1, 2);
+            ps.setString(2, "WRAITH W1 WIRELESS SERİSİ");
+            ps.setString(3, "54g ultra hafif gövde ve 8000Hz polling rate ile rekabette öne geç.");
+            ps.setString(4, "images/banner_mouse.png");
+            ps.setString(5, "PRODUCT");
+            ps.setInt(6, 1);
+            ps.setInt(7, 2);
+            ps.setString(8, "editor@lunen.com");
+            ps.addBatch();
+
+            ps.setInt(1, 3);
+            ps.setString(2, "1.500 TL ÜZERİ ÜCRETSİZ KARGO");
+            ps.setString(3, "Tüm klavye, mouse, monitör ve oyuncu koltuklarında hızlı gönderim.");
+            ps.setString(4, "images/banner_shipping.png");
+            ps.setString(5, "NONE");
+            ps.setNull(6, java.sql.Types.INTEGER);
+            ps.setInt(7, 3);
+            ps.setString(8, "admin@lunen.com");
+            ps.addBatch();
+
+            ps.executeBatch();
+        }
     }
 
     private static void insertUserIfNotExists(Connection conn, String fullName, String email,

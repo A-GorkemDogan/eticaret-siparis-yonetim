@@ -6,9 +6,11 @@ import com.lunen.model.CartItem;
 import com.lunen.model.Order;
 import com.lunen.model.User;
 import com.lunen.model.UserAddress;
+import com.lunen.patterns.builder.CustomPCBuilder;
 import com.lunen.security.SessionManager;
 import com.lunen.ui.theme.LunenComponents;
 import com.lunen.ui.theme.LunenFooter;
+import com.lunen.ui.theme.LunenIcons;
 import com.lunen.ui.theme.LunenSplitCapsule;
 import com.lunen.ui.theme.LunenTheme;
 import com.lunen.ui.theme.ResponsiveSplitPanel;
@@ -29,14 +31,21 @@ import javax.swing.SwingConstants;
 
 import java.util.function.Consumer;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.IntConsumer;
 
@@ -48,6 +57,7 @@ public class CartPanel extends JPanel {
     private final CartDAO cartDAO;
     private final AddressDAO addressDAO;
 
+    private final LunenComponents.ResponsivePageContainer page;
     private final JPanel itemsListPanel;
     private final JTextField orderNoteField;
     private final JComboBox<UserAddress> addressCombo;
@@ -63,6 +73,7 @@ public class CartPanel extends JPanel {
 
     private List<CartItem> currentItems = new ArrayList<>();
     private List<UserAddress> currentAddresses = new ArrayList<>();
+    private final Set<String> expandedBundles = new HashSet<>();
 
     private Runnable onBack;
     private BiConsumer<UserAddress, String> onProceedToCheckout;
@@ -70,6 +81,7 @@ public class CartPanel extends JPanel {
     private Runnable onRequestNewAddress;
     private Consumer<UserAddress> onRequestEditAddress;
     private IntConsumer onProductClick;
+    private BiConsumer<String, List<CartItem>> onEditBundle;
 
     public CartPanel(CartDAO cartDAO, AddressDAO addressDAO) {
         super(new BorderLayout());
@@ -77,7 +89,7 @@ public class CartPanel extends JPanel {
         this.addressDAO = addressDAO;
         setBackground(LunenTheme.BG_PAGE);
 
-        LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
+        page = new LunenComponents.ResponsivePageContainer(1280);
 
         // 1. Üst Geri Tuşu + Sayfa Başlığı
         JPanel topRow = new JPanel(new BorderLayout(0, 6));
@@ -312,21 +324,342 @@ public void refreshData(Integer selectAddressId) {
             gbc.fill = GridBagConstraints.HORIZONTAL;
             itemsListPanel.add(emptyWrap, gbc);
         } else {
-            for (int i = 0; i < currentItems.size(); i++) {
-                CartItem item = currentItems.get(i);
-                JPanel rowPanel = buildCartItemRow(item, i < currentItems.size() - 1);
-                GridBagConstraints gbc = new GridBagConstraints();
-                gbc.gridx = 0;
-                gbc.gridy = i;
-                gbc.weightx = 1.0;
-                gbc.fill = GridBagConstraints.HORIZONTAL;
-                gbc.anchor = GridBagConstraints.NORTH;
-                itemsListPanel.add(rowPanel, gbc);
+            List<CartItem> regularItems = new ArrayList<>();
+            Map<String, List<CartItem>> bundleGroups = new LinkedHashMap<>();
+            for (CartItem item : currentItems) {
+                if (item.getBundleName() != null && !item.getBundleName().isBlank()) {
+                    bundleGroups.computeIfAbsent(item.getBundleName(), k -> new ArrayList<>()).add(item);
+                } else {
+                    regularItems.add(item);
+                }
+            }
+
+            int totalDisplayRows = regularItems.size() + bundleGroups.size();
+            int rowIdx = 0;
+
+            for (CartItem item : regularItems) {
+                JPanel rowPanel = buildCartItemRow(item, rowIdx < totalDisplayRows - 1);
+                addCartRow(rowPanel, rowIdx++);
+            }
+
+            for (Map.Entry<String, List<CartItem>> entry : bundleGroups.entrySet()) {
+                JPanel bundleRow = buildBundleRow(entry.getKey(), entry.getValue(), rowIdx < totalDisplayRows - 1);
+                addCartRow(bundleRow, rowIdx++);
             }
         }
 
         itemsListPanel.revalidate();
         itemsListPanel.repaint();
+        page.revalidate();
+        page.repaint();
+    }
+
+    private void addCartRow(JPanel rowPanel, int rowIndex) {
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.gridy = rowIndex;
+        gbc.weightx = 1.0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.NORTH;
+        itemsListPanel.add(rowPanel, gbc);
+    }
+
+    /**
+     * Bir toplama PC paketini sepette tek satır olarak gösterir:
+     * - Adına veya görseline tıklandığında CustomPCPanel düzenleme moduna kaldığı yerden geçer.
+     * - Açılır "Parçaları Göster" butonuyla tüm seçili bileşenler yalnızca okunur (ekleme/çıkarma olmadan) listelenir.
+     * - Paket yalnızca bir bütün olarak kaldırılabilir; tekil parça silinerek eksik PC bırakılamaz.
+     */
+    private JPanel buildBundleRow(String bundleName, List<CartItem> bundleItems, boolean showBottomBorder) {
+        List<CartItem> sortedParts = new ArrayList<>(bundleItems);
+        sortedParts.sort(Comparator.comparingInt(c -> partOrderIndex(c.getPcPartType())));
+
+        double bundleTotal = 0.0;
+        Set<String> presentTypes = new HashSet<>();
+        for (CartItem part : sortedParts) {
+            bundleTotal += part.getLineTotal();
+            if (part.getPcPartType() != null) {
+                presentTypes.add(part.getPcPartType());
+            }
+        }
+        boolean complete = presentTypes.containsAll(CustomPCBuilder.REQUIRED_PARTS);
+        boolean expanded = expandedBundles.contains(bundleName);
+
+        JPanel container = new JPanel(new BorderLayout(0, 10));
+        container.setOpaque(false);
+        container.setBorder(BorderFactory.createCompoundBorder(
+                showBottomBorder
+                        ? BorderFactory.createMatteBorder(0, 0, 1, 0, LunenTheme.BORDER)
+                        : BorderFactory.createEmptyBorder(),
+                BorderFactory.createEmptyBorder(14, 0, 14, 0)
+        ));
+
+        // 1. Ana Paket Satırı (Ürün | Adet | Fiyat)
+        JPanel mainRow = new JPanel(new GridBagLayout());
+        mainRow.setOpaque(false);
+
+        JPanel productCol = new JPanel(new BorderLayout(12, 0));
+        productCol.setOpaque(false);
+
+        JLabel thumb = LunenComponents.createProductImageBox("images/pc_nova.png", "PC", 68, 68);
+        thumb.setPreferredSize(new Dimension(68, 68));
+        thumb.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        thumb.setToolTipText("Toplama PC parçalarını düzenlemek için tıklayın");
+
+        JPanel textCol = new JPanel();
+        textCol.setOpaque(false);
+        textCol.setLayout(new BoxLayout(textCol, BoxLayout.Y_AXIS));
+
+        JLabel badgeLbl = new JLabel(complete
+                ? "Özel Toplama PC · " + sortedParts.size() + " Bileşen"
+                : "Eksik Parçalı Sistem (" + presentTypes.size() + "/6) — Düzenleyin");
+        badgeLbl.setFont(new Font("Segoe UI", Font.BOLD, 10));
+        badgeLbl.setForeground(complete ? LunenTheme.ACCENT : LunenTheme.DANGER);
+        badgeLbl.setAlignmentX(LEFT_ALIGNMENT);
+
+        JLabel nameLbl = new JLabel(bundleName);
+        nameLbl.setFont(LunenTheme.FONT_BODY_BOLD);
+        nameLbl.setForeground(LunenTheme.TEXT_PRIMARY);
+        nameLbl.setAlignmentX(LEFT_ALIGNMENT);
+        nameLbl.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        nameLbl.setToolTipText("Toplama PC parçalarını düzenlemek için tıklayın");
+
+        java.awt.event.MouseAdapter editBundleListener = new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseEntered(java.awt.event.MouseEvent e) {
+                nameLbl.setForeground(LunenTheme.ACCENT);
+            }
+
+            @Override
+            public void mouseExited(java.awt.event.MouseEvent e) {
+                nameLbl.setForeground(LunenTheme.TEXT_PRIMARY);
+            }
+
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (onEditBundle != null) {
+                    onEditBundle.accept(bundleName, sortedParts);
+                }
+            }
+        };
+        thumb.addMouseListener(editBundleListener);
+        nameLbl.addMouseListener(editBundleListener);
+
+        // Açılır parça detay butonu + düzenleme ipucu
+        JPanel controlsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        controlsRow.setOpaque(false);
+        controlsRow.setAlignmentX(LEFT_ALIGNMENT);
+
+        JButton togglePartsBtn = new JButton(
+                expanded ? "Parçaları Gizle" : "Parçaları Göster (" + sortedParts.size() + ")",
+                expanded
+                        ? LunenIcons.chevronUp(12, LunenTheme.ACCENT)
+                        : LunenIcons.chevronDown(12, LunenTheme.TEXT_SECONDARY)
+        );
+        togglePartsBtn.setFont(LunenTheme.FONT_SMALL_BOLD);
+        togglePartsBtn.setForeground(expanded ? LunenTheme.ACCENT : LunenTheme.TEXT_SECONDARY);
+        togglePartsBtn.setHorizontalTextPosition(SwingConstants.LEFT);
+        togglePartsBtn.setIconTextGap(5);
+        togglePartsBtn.setContentAreaFilled(false);
+        togglePartsBtn.setBorderPainted(false);
+        togglePartsBtn.setFocusPainted(false);
+        togglePartsBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        togglePartsBtn.setBorder(BorderFactory.createEmptyBorder(3, 0, 2, 10));
+        togglePartsBtn.addActionListener(e -> {
+            if (expandedBundles.contains(bundleName)) {
+                expandedBundles.remove(bundleName);
+            } else {
+                expandedBundles.add(bundleName);
+            }
+            renderCartItems();
+        });
+
+        JButton editLinkBtn = createInlineActionBtn("Düzenle");
+        editLinkBtn.addActionListener(e -> {
+            if (onEditBundle != null) {
+                onEditBundle.accept(bundleName, sortedParts);
+            }
+        });
+
+        controlsRow.add(togglePartsBtn);
+        controlsRow.add(editLinkBtn);
+
+        textCol.add(badgeLbl);
+        textCol.add(Box.createVerticalStrut(2));
+        textCol.add(nameLbl);
+        textCol.add(Box.createVerticalStrut(4));
+        textCol.add(controlsRow);
+
+        productCol.add(thumb, BorderLayout.WEST);
+        productCol.add(textCol, BorderLayout.CENTER);
+
+        // 2. Orta Sütun: Tek kutu içinde adet ("1") ve çöp kutusu kaldırma ikonu
+        JPanel qtyWrap = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+        qtyWrap.setOpaque(false);
+        qtyWrap.add(createBundleActionBox(bundleName));
+
+        // 3. Sağ Sütun: Paket Toplam Fiyatı
+        JLabel priceLbl = new JLabel(LunenTheme.formatPrice(bundleTotal), SwingConstants.RIGHT);
+        priceLbl.setFont(LunenTheme.FONT_PRICE);
+        priceLbl.setForeground(LunenTheme.PRIMARY);
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridy = 0;
+        gbc.anchor = GridBagConstraints.CENTER;
+
+        gbc.gridx = 0;
+        gbc.weightx = 0.56;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        mainRow.add(productCol, gbc);
+
+        gbc.gridx = 1;
+        gbc.weightx = 0.22;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        mainRow.add(qtyWrap, gbc);
+
+        gbc.gridx = 2;
+        gbc.weightx = 0.22;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        mainRow.add(priceLbl, gbc);
+
+        container.add(mainRow, BorderLayout.NORTH);
+
+        // 4. Açılır Salt-Okunur Parça Listesi (Ekleme / Çıkarma Yok)
+        if (expanded) {
+            LunenComponents.RoundedPanel drawer = new LunenComponents.RoundedPanel(
+                    new BorderLayout(0, 8), 12, LunenTheme.BG_PAGE, LunenTheme.BORDER
+            );
+            drawer.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
+
+            JPanel partsList = new JPanel();
+            partsList.setOpaque(false);
+            partsList.setLayout(new BoxLayout(partsList, BoxLayout.Y_AXIS));
+
+            for (int i = 0; i < sortedParts.size(); i++) {
+                CartItem part = sortedParts.get(i);
+                JPanel pRow = new JPanel(new BorderLayout(10, 0));
+                pRow.setOpaque(false);
+                pRow.setBorder(BorderFactory.createCompoundBorder(
+                        i < sortedParts.size() - 1
+                                ? BorderFactory.createMatteBorder(0, 0, 1, 0, LunenTheme.BORDER)
+                                : BorderFactory.createEmptyBorder(),
+                        BorderFactory.createEmptyBorder(6, 0, 6, 0)
+                ));
+
+                JPanel pLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+                pLeft.setOpaque(false);
+
+                JLabel slotChip = new JLabel(partSlotLabel(part.getPcPartType()));
+                slotChip.setFont(new Font("Segoe UI", Font.BOLD, 10));
+                slotChip.setForeground(LunenTheme.TEXT_SECONDARY);
+                slotChip.setBackground(LunenTheme.BG_CARD);
+                slotChip.setOpaque(true);
+                slotChip.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createLineBorder(LunenTheme.BORDER),
+                        BorderFactory.createEmptyBorder(2, 7, 2, 7)
+                ));
+
+                String qtyPrefix = part.getQuantity() > 1 ? part.getQuantity() + "x " : "";
+                JLabel pName = new JLabel(qtyPrefix + part.getProductName());
+                pName.setFont(LunenTheme.FONT_SMALL_BOLD);
+                pName.setForeground(LunenTheme.TEXT_PRIMARY);
+
+                pLeft.add(slotChip);
+                pLeft.add(pName);
+
+                JLabel pPrice = new JLabel(LunenTheme.formatPrice(part.getLineTotal()), SwingConstants.RIGHT);
+                pPrice.setFont(LunenTheme.FONT_SMALL_BOLD);
+                pPrice.setForeground(LunenTheme.TEXT_SECONDARY);
+
+                pRow.add(pLeft, BorderLayout.CENTER);
+                pRow.add(pPrice, BorderLayout.EAST);
+                partsList.add(pRow);
+            }
+
+            JLabel editNote = new JLabel("Parçaları değiştirmek için sistem adına veya görseline tıklayın.");
+            editNote.setFont(new Font("Segoe UI", Font.ITALIC, 11));
+            editNote.setForeground(LunenTheme.TEXT_MUTED);
+            editNote.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            editNote.addMouseListener(editBundleListener);
+
+            drawer.add(partsList, BorderLayout.CENTER);
+            drawer.add(editNote, BorderLayout.SOUTH);
+            container.add(drawer, BorderLayout.CENTER);
+        }
+
+        return container;
+    }
+
+    private JPanel createBundleActionBox(String bundleName) {
+        LunenComponents.RoundedPanel box = new LunenComponents.RoundedPanel(
+                new BorderLayout(), 10, LunenTheme.BG_CARD, LunenTheme.BORDER_STRONG
+        );
+        box.setPreferredSize(new Dimension(102, 34));
+
+        JLabel countLbl = new JLabel("1", SwingConstants.CENTER);
+        countLbl.setFont(LunenTheme.FONT_BODY_BOLD);
+        countLbl.setForeground(LunenTheme.TEXT_PRIMARY);
+        countLbl.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, LunenTheme.BORDER));
+
+        JButton trashBtn = new JButton(LunenIcons.trash(15, LunenTheme.TEXT_SECONDARY));
+        trashBtn.setPreferredSize(new Dimension(40, 32));
+        trashBtn.setContentAreaFilled(false);
+        trashBtn.setBorderPainted(false);
+        trashBtn.setFocusPainted(false);
+        trashBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        trashBtn.setToolTipText("Sistemi sepetten kaldır");
+        trashBtn.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseEntered(java.awt.event.MouseEvent e) {
+                trashBtn.setIcon(LunenIcons.trash(15, LunenTheme.DANGER));
+            }
+
+            @Override
+            public void mouseExited(java.awt.event.MouseEvent e) {
+                trashBtn.setIcon(LunenIcons.trash(15, LunenTheme.TEXT_SECONDARY));
+            }
+        });
+        trashBtn.addActionListener(e -> handleRemoveBundle(bundleName));
+
+        box.add(countLbl, BorderLayout.CENTER);
+        box.add(trashBtn, BorderLayout.EAST);
+        return box;
+    }
+
+    private void handleRemoveBundle(String bundleName) {
+        int choice = JOptionPane.showConfirmDialog(
+                this,
+                "\"" + bundleName + "\" toplama PC sistemini tüm parçalarıyla birlikte sepetten çıkarmak istiyor musunuz?",
+                "Sistemi Sepetten Çıkar",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.QUESTION_MESSAGE
+        );
+        if (choice != JOptionPane.YES_OPTION) {
+            return;
+        }
+        int userId = SessionManager.getInstance().getCurrentUser().getId();
+        cartDAO.removeBundle(userId, bundleName);
+        expandedBundles.remove(bundleName);
+        refreshData();
+    }
+
+    private static int partOrderIndex(String partType) {
+        if (partType == null) return 99;
+        int idx = CustomPCBuilder.REQUIRED_PARTS.indexOf(partType);
+        return idx >= 0 ? idx : 99;
+    }
+
+    private static String partSlotLabel(String partType) {
+        if (partType == null) return "Bileşen";
+        return switch (partType) {
+            case CustomPCBuilder.PART_CPU -> "İşlemci";
+            case CustomPCBuilder.PART_GPU -> "Ekran Kartı";
+            case CustomPCBuilder.PART_MOTHERBOARD -> "Anakart";
+            case CustomPCBuilder.PART_RAM -> "RAM";
+            case CustomPCBuilder.PART_SSD -> "SSD";
+            case CustomPCBuilder.PART_CASE_PSU -> "Kasa & PSU";
+            default -> partType;
+        };
     }
 
     private JPanel buildCartItemRow(CartItem item, boolean showBottomBorder) {
@@ -541,6 +874,37 @@ public void refreshData(Integer selectAddressId) {
         if (currentItems.isEmpty()) {
             return;
         }
+
+        // Toplama PC bütünlük kontrolü: 6 zorunlu bileşenden eksik parçalı paket satın alınamaz
+        Map<String, List<CartItem>> bundles = new LinkedHashMap<>();
+        for (CartItem item : currentItems) {
+            if (item.getBundleName() != null && !item.getBundleName().isBlank()) {
+                bundles.computeIfAbsent(item.getBundleName(), k -> new ArrayList<>()).add(item);
+            }
+        }
+        for (Map.Entry<String, List<CartItem>> entry : bundles.entrySet()) {
+            Set<String> types = new HashSet<>();
+            for (CartItem part : entry.getValue()) {
+                if (part.getPcPartType() != null) {
+                    types.add(part.getPcPartType());
+                }
+            }
+            if (!types.containsAll(CustomPCBuilder.REQUIRED_PARTS)) {
+                int res = JOptionPane.showConfirmDialog(
+                        this,
+                        "\"" + entry.getKey() + "\" sisteminde eksik bileşenler bulunuyor (" + types.size() + "/6).\n"
+                                + "Ödemeye geçmeden önce eksik parçaları tamamlamak için düzenleme ekranına gitmek ister misiniz?",
+                        "Eksik Parçalı Toplama PC",
+                        JOptionPane.YES_NO_OPTION,
+                        JOptionPane.WARNING_MESSAGE
+                );
+                if (res == JOptionPane.YES_OPTION && onEditBundle != null) {
+                    onEditBundle.accept(entry.getKey(), entry.getValue());
+                }
+                return;
+            }
+        }
+
         UserAddress selected = (UserAddress) addressCombo.getSelectedItem();
         if (selected == null) {
             int res = JOptionPane.showConfirmDialog(
@@ -575,11 +939,16 @@ private void openEditAddressDialog() {
 
     private void notifyCartCount() {
         if (onCartCountChanged != null) {
-            int totalQty = 0;
+            int count = 0;
+            Set<String> seenBundles = new HashSet<>();
             for (CartItem item : currentItems) {
-                totalQty += item.getQuantity();
+                if (item.getBundleName() != null && !item.getBundleName().isBlank()) {
+                    seenBundles.add(item.getBundleName());
+                } else {
+                    count += item.getQuantity();
+                }
             }
-            onCartCountChanged.accept(totalQty);
+            onCartCountChanged.accept(count + seenBundles.size());
         }
     }
 
@@ -640,4 +1009,5 @@ private void openEditAddressDialog() {
     public void setOnRequestNewAddress(Runnable onRequestNewAddress) { this.onRequestNewAddress = onRequestNewAddress; }
     public void setOnRequestEditAddress(Consumer<UserAddress> onRequestEditAddress) { this.onRequestEditAddress = onRequestEditAddress; }
     public void setOnProductClick(IntConsumer onProductClick) { this.onProductClick = onProductClick; }
+    public void setOnEditBundle(BiConsumer<String, List<CartItem>> onEditBundle) { this.onEditBundle = onEditBundle; }
 }
