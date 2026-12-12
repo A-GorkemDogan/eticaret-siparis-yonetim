@@ -12,6 +12,7 @@ import com.lunen.ui.theme.LunenTheme;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -292,10 +293,26 @@ public class LoginPanel extends JPanel {
         );
         panel.setBorder(BorderFactory.createEmptyBorder(34, 30, 30, 30));
 
-        JLabel brand = new JLabel("LUNEN", LunenIcons.logo(28, LunenTheme.ACCENT), JLabel.LEFT);
-        brand.setFont(new Font("Segoe UI", Font.BOLD, 24));
-        brand.setForeground(Color.WHITE);
-        brand.setIconTextGap(10);
+        JComponent brandHeader;
+        Icon showcaseLogo = LunenIcons.brandLogo(32);
+        if (showcaseLogo != null) {
+            LunenComponents.RoundedPanel logoBadge = new LunenComponents.RoundedPanel(
+                    new BorderLayout(), 14, new Color(0xF8, 0xFA, 0xFC), new Color(0xE2, 0xE8, 0xF0)
+            );
+            logoBadge.setBorder(BorderFactory.createEmptyBorder(8, 14, 8, 16));
+            logoBadge.add(new JLabel(showcaseLogo, JLabel.LEFT), BorderLayout.CENTER);
+
+            JPanel badgeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            badgeRow.setOpaque(false);
+            badgeRow.add(logoBadge);
+            brandHeader = badgeRow;
+        } else {
+            JLabel brand = new JLabel("LUNEN", LunenIcons.logo(28, LunenTheme.ACCENT), JLabel.LEFT);
+            brand.setFont(new Font("Segoe UI", Font.BOLD, 24));
+            brand.setForeground(Color.WHITE);
+            brand.setIconTextGap(10);
+            brandHeader = brand;
+        }
 
         JPanel middle = new JPanel();
         middle.setOpaque(false);
@@ -324,7 +341,7 @@ public class LoginPanel extends JPanel {
         footerNote.setFont(LunenTheme.FONT_SMALL);
         footerNote.setForeground(new Color(0xA1, 0xA1, 0xAA));
 
-        panel.add(brand, BorderLayout.NORTH);
+        panel.add(brandHeader, BorderLayout.NORTH);
         panel.add(middle, BorderLayout.CENTER);
         panel.add(footerNote, BorderLayout.SOUTH);
         return panel;
@@ -497,10 +514,16 @@ public class LoginPanel extends JPanel {
     }
 
     private JLabel createCompactLogoLabel() {
-        JLabel lbl = new JLabel("LUNEN", LunenIcons.logo(20, LunenTheme.PRIMARY), JLabel.LEFT);
-        lbl.setFont(LunenTheme.FONT_H3);
-        lbl.setForeground(LunenTheme.PRIMARY);
-        lbl.setIconTextGap(8);
+        Icon compactLogo = LunenIcons.brandLogo(26);
+        JLabel lbl;
+        if (compactLogo != null) {
+            lbl = new JLabel(compactLogo, JLabel.LEFT);
+        } else {
+            lbl = new JLabel("LUNEN", LunenIcons.logo(20, LunenTheme.PRIMARY), JLabel.LEFT);
+            lbl.setFont(LunenTheme.FONT_H3);
+            lbl.setForeground(LunenTheme.PRIMARY);
+            lbl.setIconTextGap(8);
+        }
         lbl.setVisible(false);
         return lbl;
     }

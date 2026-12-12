@@ -5,6 +5,7 @@ import com.lunen.model.Category;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -72,6 +73,7 @@ public class LunenHeader extends JPanel {
     private Runnable onPcBuilderClick;
     private Runnable onContactClick;
     private Consumer<String> onSearch;
+    private Consumer<String> onSearchBarOpen;
     private Runnable onCartClick;
     private Runnable onProfileClick;
 
@@ -83,15 +85,21 @@ public class LunenHeader extends JPanel {
         ));
         setLayout(new ExactCenterHeaderLayout());
 
-        // 1. Sol: Vektör Logo + LUNEN
-        brandBtn = new JButton("LUNEN", LunenIcons.logo(22, LunenTheme.PRIMARY));
-        brandBtn.setFont(LunenTheme.FONT_BRAND);
-        brandBtn.setForeground(LunenTheme.PRIMARY);
-        brandBtn.setIconTextGap(9);
+        // 1. Sol: Kırpılmış yüksek kaliteli LUNEN marka logosu (Amblem + LUNEN yazısı birleşik)
+        Icon logoIcon = LunenIcons.brandLogo(36);
+        if (logoIcon != null) {
+            brandBtn = new JButton(logoIcon);
+            brandBtn.setToolTipText("LUNEN — Anasayfa");
+        } else {
+            brandBtn = new JButton("LUNEN", LunenIcons.logo(22, LunenTheme.PRIMARY));
+            brandBtn.setFont(LunenTheme.FONT_BRAND);
+            brandBtn.setForeground(LunenTheme.PRIMARY);
+            brandBtn.setIconTextGap(9);
+        }
         brandBtn.setContentAreaFilled(false);
         brandBtn.setBorderPainted(false);
         brandBtn.setFocusPainted(false);
-        brandBtn.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
+        brandBtn.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
         brandBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         brandBtn.addActionListener(e -> {
             if (onHomeClick != null) onHomeClick.run();
@@ -140,8 +148,36 @@ public class LunenHeader extends JPanel {
         searchField.putClientProperty("Component.arc", 16);
         searchField.setPreferredSize(new Dimension(210, 36));
         searchField.setMaximumSize(new Dimension(230, 36));
+        searchField.setCursor(Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR));
+        searchField.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (onSearchBarOpen != null) {
+                    String current = searchField.getText().trim();
+                    searchField.setText("");
+                    onSearchBarOpen.accept(current);
+                }
+            }
+        });
+        searchField.addKeyListener(new java.awt.event.KeyAdapter() {
+            @Override
+            public void keyTyped(java.awt.event.KeyEvent e) {
+                if (onSearchBarOpen != null && !Character.isISOControl(e.getKeyChar())) {
+                    String seed = String.valueOf(e.getKeyChar());
+                    e.consume();
+                    searchField.setText("");
+                    onSearchBarOpen.accept(seed);
+                }
+            }
+        });
         searchField.addActionListener(e -> {
-            if (onSearch != null) onSearch.accept(searchField.getText().trim());
+            if (onSearchBarOpen != null) {
+                String current = searchField.getText().trim();
+                searchField.setText("");
+                onSearchBarOpen.accept(current);
+            } else if (onSearch != null) {
+                onSearch.accept(searchField.getText().trim());
+            }
         });
 
         cartCapsule = new LunenSplitCapsule("Sepetim", "0", 0.58, 132, 136, 36, 16);
@@ -653,6 +689,7 @@ public class LunenHeader extends JPanel {
     public void setOnPcBuilderClick(Runnable onPcBuilderClick) { this.onPcBuilderClick = onPcBuilderClick; }
     public void setOnContactClick(Runnable onContactClick) { this.onContactClick = onContactClick; }
     public void setOnSearch(Consumer<String> onSearch) { this.onSearch = onSearch; }
+    public void setOnSearchBarOpen(Consumer<String> onSearchBarOpen) { this.onSearchBarOpen = onSearchBarOpen; }
     public void setOnCartClick(Runnable onCartClick) { this.onCartClick = onCartClick; }
     public void setOnProfileClick(Runnable onProfileClick) { this.onProfileClick = onProfileClick; }
 }

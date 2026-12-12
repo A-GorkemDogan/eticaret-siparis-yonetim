@@ -3,6 +3,7 @@ package com.lunen.ui.customer;
 import com.lunen.dao.AddressDAO;
 import com.lunen.dao.FavoriteDAO;
 import com.lunen.dao.UserDAO;
+import com.lunen.model.Notification;
 import com.lunen.model.Order;
 import com.lunen.model.OrderItem;
 import com.lunen.model.OrderStatus;
@@ -32,6 +33,8 @@ import javax.swing.JTextField;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -57,15 +60,25 @@ public class AccountPanel extends JPanel {
         void cancelOrder(Order order);
     }
 
+    /**
+     * Taraf B NotificationDAO / Observer çıktılarını Bildirimlerim sekmesine bağlamak için köprü.
+     */
+    @FunctionalInterface
+    public interface NotificationsBridge {
+        List<Notification> getNotificationsForUser(int userId);
+    }
+
     public static final String TAB_PROFILE = "PROFILE";
     public static final String TAB_ADDRESSES = "ADDRESSES";
     public static final String TAB_FAVORITES = "FAVORITES";
     public static final String TAB_ORDERS = "ORDERS";
+    public static final String TAB_NOTIFICATIONS = "NOTIFICATIONS";
 
     private final UserDAO userDAO;
     private final AddressDAO addressDAO;
     private final FavoriteDAO favoriteDAO;
 
+    private final LunenComponents.ResponsivePageContainer page;
     private final CardLayout tabCards;
     private final JPanel tabHost;
     private final Map<String, JButton> tabButtons = new LinkedHashMap<>();
@@ -87,8 +100,10 @@ public class AccountPanel extends JPanel {
     private ResponsiveWrapPanel addressesGrid;
     private ResponsiveWrapPanel favoritesGrid;
     private JPanel ordersListHost;
+    private JPanel notificationsListHost;
 
     private OrdersBridge ordersBridge;
+    private NotificationsBridge notificationsBridge;
     private Runnable onBack;
     private Runnable onLogout;
     private Consumer<Product> onProductClick;
@@ -103,7 +118,7 @@ public class AccountPanel extends JPanel {
         this.favoriteDAO = favoriteDAO;
         setBackground(LunenTheme.BG_PAGE);
 
-        LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
+        page = new LunenComponents.ResponsivePageContainer(1280);
 
         // 1. Üst Geri Tuşu + Başlık + Çıkış Yap
         JPanel topHeader = new JPanel(new BorderLayout(12, 6));
@@ -144,16 +159,18 @@ public class AccountPanel extends JPanel {
         addTabButton(tabBar, TAB_ADDRESSES, "Adreslerim");
         addTabButton(tabBar, TAB_FAVORITES, "Favorilerim");
         addTabButton(tabBar, TAB_ORDERS, "Siparişlerim");
+        addTabButton(tabBar, TAB_NOTIFICATIONS, "Bildirimlerim");
         page.addSection(tabBar, 18);
 
         // 3. Sekme İçerikleri
-        tabCards = new CardLayout();
+        tabCards = new ActiveOnlyCardLayout();
         tabHost = new JPanel(tabCards);
         tabHost.setOpaque(false);
         tabHost.add(buildProfileTab(), TAB_PROFILE);
         tabHost.add(buildAddressesTab(), TAB_ADDRESSES);
         tabHost.add(buildFavoritesTab(), TAB_FAVORITES);
         tabHost.add(buildOrdersTab(), TAB_ORDERS);
+        tabHost.add(buildNotificationsTab(), TAB_NOTIFICATIONS);
         page.addSection(tabHost, 28);
 
         footer = new LunenFooter();
@@ -168,6 +185,7 @@ public class AccountPanel extends JPanel {
         refreshAddresses();
         refreshFavorites();
         refreshOrders();
+        refreshNotifications();
     }
 
     public void selectTab(String tabKey) {
@@ -187,6 +205,11 @@ public class AccountPanel extends JPanel {
         else if (TAB_ADDRESSES.equals(tabKey)) refreshAddresses();
         else if (TAB_FAVORITES.equals(tabKey)) refreshFavorites();
         else if (TAB_ORDERS.equals(tabKey)) refreshOrders();
+        else if (TAB_NOTIFICATIONS.equals(tabKey)) refreshNotifications();
+
+        tabHost.revalidate();
+        page.revalidate();
+        page.repaint();
     }
 
     private void addTabButton(JPanel bar, String key, String label) {
@@ -523,8 +546,12 @@ editBtn.addActionListener(e -> {
         ordersListHost = new JPanel(new GridBagLayout());
         ordersListHost.setOpaque(false);
 
+        JPanel topAligned = new JPanel(new BorderLayout());
+        topAligned.setOpaque(false);
+        topAligned.add(ordersListHost, BorderLayout.NORTH);
+
         panel.add(title, BorderLayout.NORTH);
-        panel.add(ordersListHost, BorderLayout.CENTER);
+        panel.add(topAligned, BorderLayout.CENTER);
         return panel;
     }
 
@@ -615,7 +642,10 @@ editBtn.addActionListener(e -> {
             body.add(histHead);
             for (OrderStatusHistory h : history) {
                 String statusName = OrderStatus.fromString(h.getNewStatus()).getDisplayName();
-                JLabel hLine = new JLabel("• " + statusName + " (" + h.getChangedAt() + ")");
+                String actor = (h.getChangedByName() != null && !h.getChangedByName().isBlank())
+                        ? " · " + h.getChangedByName()
+                        : "";
+                JLabel hLine = new JLabel("• " + statusName + " (" + h.getChangedAt() + actor + ")");
                 hLine.setFont(LunenTheme.FONT_SMALL);
                 hLine.setForeground(LunenTheme.TEXT_MUTED);
                 hLine.setAlignmentX(LEFT_ALIGNMENT);
@@ -645,8 +675,15 @@ editBtn.addActionListener(e -> {
                         "Sipariş #" + order.getId() + " iptal edilsin mi? Ürün stokları iade edilecektir.",
                         "Sipariş İptali", JOptionPane.YES_NO_OPTION);
                 if (res == JOptionPane.YES_OPTION) {
-                    ordersBridge.cancelOrder(order);
-                    refreshOrders();
+                    try {
+                        ordersBridge.cancelOrder(order);
+                        refreshOrders();
+                        refreshNotifications();
+                    } catch (Exception ex) {
+                        JOptionPane.showMessageDialog(this,
+                                ex.getMessage() != null ? ex.getMessage() : "Sipariş iptal edilemedi.",
+                                "İptal Hatası", JOptionPane.WARNING_MESSAGE);
+                    }
                 }
             });
             bottom.add(cancelBtn, BorderLayout.EAST);
@@ -656,6 +693,77 @@ editBtn.addActionListener(e -> {
         card.add(body, BorderLayout.CENTER);
         card.add(bottom, BorderLayout.SOUTH);
         return card;
+    }
+
+    // =========================================================================
+    // SEKME 5: BİLDİRİMLERİM (NotificationDAO / Observer Çıktıları)
+    // =========================================================================
+    private JPanel buildNotificationsTab() {
+        JPanel panel = new JPanel(new BorderLayout(0, 14));
+        panel.setOpaque(false);
+
+        JLabel title = new JLabel("Bildirimlerim");
+        title.setFont(LunenTheme.FONT_H2);
+        title.setForeground(LunenTheme.TEXT_PRIMARY);
+
+        notificationsListHost = new JPanel(new GridBagLayout());
+        notificationsListHost.setOpaque(false);
+
+        JPanel topAligned = new JPanel(new BorderLayout());
+        topAligned.setOpaque(false);
+        topAligned.add(notificationsListHost, BorderLayout.NORTH);
+
+        panel.add(title, BorderLayout.NORTH);
+        panel.add(topAligned, BorderLayout.CENTER);
+        return panel;
+    }
+
+    public void refreshNotifications() {
+        if (notificationsListHost == null) return;
+        notificationsListHost.removeAll();
+        User u = SessionManager.getInstance().getCurrentUser();
+        if (u == null || u.isGuest()) return;
+
+        List<Notification> list = notificationsBridge != null
+                ? notificationsBridge.getNotificationsForUser(u.getId())
+                : null;
+
+        if (list == null || list.isEmpty()) {
+            JPanel emptyCard = LunenComponents.createCardPanel(new BorderLayout(), 24);
+            JLabel lbl = new JLabel("Henüz hesabınıza ait bir sipariş bildirimi bulunmuyor.");
+            lbl.setFont(LunenTheme.FONT_BODY);
+            lbl.setForeground(LunenTheme.TEXT_SECONDARY);
+            emptyCard.add(lbl, BorderLayout.CENTER);
+            addRow(notificationsListHost, emptyCard, 0, 0, 0);
+        } else {
+            for (int i = 0; i < list.size(); i++) {
+                Notification n = list.get(i);
+                JPanel card = LunenComponents.createCardPanel(new BorderLayout(0, 6), 18);
+
+                JPanel top = new JPanel(new BorderLayout(8, 0));
+                top.setOpaque(false);
+                JLabel badge = new JLabel("Sipariş #" + n.getOrderId());
+                badge.setFont(LunenTheme.FONT_SMALL_BOLD);
+                badge.setForeground(LunenTheme.ACCENT);
+
+                JLabel dateLbl = new JLabel(n.getCreatedAt() != null ? n.getCreatedAt() : "");
+                dateLbl.setFont(LunenTheme.FONT_SMALL);
+                dateLbl.setForeground(LunenTheme.TEXT_MUTED);
+
+                top.add(badge, BorderLayout.WEST);
+                top.add(dateLbl, BorderLayout.EAST);
+
+                JLabel msgLbl = new JLabel("<html><body style='width:680px'>" + escapeHtml(n.getMessage()) + "</body></html>");
+                msgLbl.setFont(LunenTheme.FONT_BODY);
+                msgLbl.setForeground(LunenTheme.TEXT_PRIMARY);
+
+                card.add(top, BorderLayout.NORTH);
+                card.add(msgLbl, BorderLayout.CENTER);
+                addRow(notificationsListHost, card, i, 0, 12);
+            }
+        }
+        notificationsListHost.revalidate();
+        notificationsListHost.repaint();
     }
 
     private JButton createSmallTextBtn(String text, Color color) {
@@ -707,10 +815,35 @@ editBtn.addActionListener(e -> {
 
     public LunenFooter getFooter() { return footer; }
     public void setOrdersBridge(OrdersBridge ordersBridge) { this.ordersBridge = ordersBridge; }
+    public void setNotificationsBridge(NotificationsBridge notificationsBridge) { this.notificationsBridge = notificationsBridge; }
     public void setOnBack(Runnable onBack) { this.onBack = onBack; }
     public void setOnLogout(Runnable onLogout) { this.onLogout = onLogout; }
     public void setOnProductClick(Consumer<Product> onProductClick) { this.onProductClick = onProductClick; }
     public void setOnProfileNameUpdated(Consumer<String> onProfileNameUpdated) { this.onProfileNameUpdated = onProfileNameUpdated; }
     public void setOnRequestNewAddress(Runnable onRequestNewAddress) { this.onRequestNewAddress = onRequestNewAddress; }
     public void setOnRequestEditAddress(Consumer<UserAddress> onRequestEditAddress) { this.onRequestEditAddress = onRequestEditAddress; }
+
+    private static class ActiveOnlyCardLayout extends CardLayout {
+        @Override
+        public Dimension preferredLayoutSize(Container parent) {
+            synchronized (parent.getTreeLock()) {
+                Insets insets = parent.getInsets();
+                for (int i = 0; i < parent.getComponentCount(); i++) {
+                    Component c = parent.getComponent(i);
+                    if (c.isVisible()) {
+                        int availW = Math.max(240, parent.getWidth() - insets.left - insets.right);
+                        if (c.getWidth() != availW || c.getHeight() <= 0) {
+                            c.setSize(availW, Math.max(1, c.getHeight()));
+                        }
+                        Dimension d = c.getPreferredSize();
+                        return new Dimension(
+                                d.width + insets.left + insets.right,
+                                d.height + insets.top + insets.bottom
+                        );
+                    }
+                }
+                return super.preferredLayoutSize(parent);
+            }
+        }
+    }
 }

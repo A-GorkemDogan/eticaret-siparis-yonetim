@@ -5,6 +5,7 @@ import com.lunen.model.Order;
 import com.lunen.model.Payment;
 import com.lunen.model.UserAddress;
 import com.lunen.patterns.factory.PaymentFactory;
+import com.lunen.security.ValidationUtil;
 import com.lunen.ui.theme.LunenComponents;
 import com.lunen.ui.theme.LunenFooter;
 import com.lunen.ui.theme.LunenSplitCapsule;
@@ -17,17 +18,21 @@ import javax.swing.BoxLayout;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.JSeparator;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -41,8 +46,10 @@ import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
+import java.time.Year;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,9 +68,17 @@ public class CheckoutPanel extends JPanel {
                       List<CartItem> items, double subtotal, double shippingFee, double grandTotal);
     }
 
+    private static final String VIEW_FORM = "FORM";
+    private static final String VIEW_SUCCESS = "SUCCESS";
+
     private static final String STEP_METHOD = "METHOD";
     private static final String STEP_CARD = "CARD";
     private static final String STEP_IBAN = "IBAN";
+
+    private final LunenComponents.ResponsivePageContainer page;
+    private final JScrollPane pageScrollPane;
+    private final CardLayout viewCardLayout;
+    private final JPanel viewCardHost;
 
     private final JButton topBackBtn;
     private final CardLayout leftCardLayout;
@@ -73,7 +88,8 @@ public class CheckoutPanel extends JPanel {
     // Kart formu bileşenleri
     private JTextField cardHolderField;
     private JTextField cardNumberField;
-    private JTextField cardExpiryField;
+    private JComboBox<String> cardExpMonthCombo;
+    private JComboBox<String> cardExpYearCombo;
     private JTextField cardCvvField;
     private JCheckBox cardAgreementBox;
     private JLabel cardErrorLabel;
@@ -85,6 +101,11 @@ public class CheckoutPanel extends JPanel {
     private JCheckBox ibanAgreementBox;
     private JLabel ibanErrorLabel;
     private LunenSplitCapsule ibanBuyCapsule;
+
+    // Başarı ekranı bileşenleri
+    private JLabel successOrderIdValLbl;
+    private JLabel successTotalValLbl;
+    private JLabel successMethodValLbl;
 
     // Sağ özet bileşenleri
     private final JLabel selectedAddrTitleLbl;
@@ -105,14 +126,16 @@ public class CheckoutPanel extends JPanel {
 
     private Runnable onBackToCart;
     private CheckoutSubmitHandler onCheckoutSubmit;
+    private Runnable onGoToOrders;
+    private Runnable onContinueShopping;
 
     public CheckoutPanel() {
         super(new BorderLayout());
         setBackground(LunenTheme.BG_PAGE);
 
-        LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
+        page = new LunenComponents.ResponsivePageContainer(1280);
 
-        // 1. Üst Geri Tuşu + Başlık
+        // 1. Üst Geri Tuşu + Başlık (FORM görünümüne ait)
         JPanel topRow = new JPanel(new BorderLayout(0, 6));
         topRow.setOpaque(false);
 
@@ -128,7 +151,6 @@ public class CheckoutPanel extends JPanel {
 
         topRow.add(backWrap, BorderLayout.NORTH);
         topRow.add(titleLbl, BorderLayout.SOUTH);
-        page.addSection(topRow, 18);
 
         // 2. Sol Alan (Adım 1 <-> Adım 2A <-> Adım 2B)
         leftCardLayout = new CardLayout();
@@ -197,12 +219,27 @@ public class CheckoutPanel extends JPanel {
         addFullRow(rightColumn, summaryCard, 1, 0, 0);
 
         ResponsiveSplitPanel split = new ResponsiveSplitPanel(leftCardHost, rightColumn, 0.60, 0.40, 860, 22);
-        page.addSection(split, 28);
+
+        JPanel formView = new JPanel(new BorderLayout(0, 18));
+        formView.setOpaque(false);
+        formView.add(topRow, BorderLayout.NORTH);
+        formView.add(split, BorderLayout.CENTER);
+
+        // 4. Ana Görünüm CardLayout ("FORM" <-> "SUCCESS")
+        viewCardLayout = new ActiveViewCardLayout();
+        viewCardHost = new JPanel(viewCardLayout);
+        viewCardHost.setOpaque(false);
+        viewCardHost.add(formView, VIEW_FORM);
+        viewCardHost.add(buildSuccessView(), VIEW_SUCCESS);
+        viewCardLayout.show(viewCardHost, VIEW_FORM);
+
+        page.addSection(viewCardHost, 28);
 
         footer = new LunenFooter();
         page.setFooter(footer);
 
-        add(LunenComponents.createCleanScrollPane(page), BorderLayout.CENTER);
+        pageScrollPane = LunenComponents.createCleanScrollPane(page);
+        add(pageScrollPane, BorderLayout.CENTER);
     }
 
     /**
@@ -276,9 +313,11 @@ public class CheckoutPanel extends JPanel {
         cardBuyCapsule.setLeftText(grandText);
         ibanBuyCapsule.setLeftText(grandText);
 
-        // Formları temizle ve Adım 1'e dön
+        // Formları temizle, görünümü FORM kartına ve Adım 1'e sıfırla
+        populateExpiryYearOptions();
         cardNumberField.setText("");
-        cardExpiryField.setText("");
+        cardExpMonthCombo.setSelectedIndex(0);
+        cardExpYearCombo.setSelectedIndex(0);
         cardCvvField.setText("");
         cardAgreementBox.setSelected(false);
         cardBuyCapsule.setEnabled(false);
@@ -290,6 +329,25 @@ public class CheckoutPanel extends JPanel {
         ibanErrorLabel.setText(" ");
 
         switchStep(STEP_METHOD);
+        viewCardLayout.show(viewCardHost, VIEW_FORM);
+        page.revalidate();
+        page.repaint();
+        SwingUtilities.invokeLater(() -> pageScrollPane.getVerticalScrollBar().setValue(0));
+    }
+
+    /**
+     * Sipariş başarıyla oluşturulduğunda yeni pencere/popup açmadan aynı panel içinde "SUCCESS" kartına geçer.
+     */
+    public void showOrderSuccess(int orderId, double totalAmount, String paymentMethodLabel) {
+        successOrderIdValLbl.setText("#" + orderId);
+        successTotalValLbl.setText(LunenTheme.formatPrice(totalAmount));
+        successMethodValLbl.setText(paymentMethodLabel != null && !paymentMethodLabel.isBlank() ? paymentMethodLabel : "-");
+
+        viewCardLayout.show(viewCardHost, VIEW_SUCCESS);
+        viewCardHost.revalidate();
+        page.revalidate();
+        page.repaint();
+        SwingUtilities.invokeLater(() -> pageScrollPane.getVerticalScrollBar().setValue(0));
     }
 
     private JPanel buildMethodSelectionStep() {
@@ -406,9 +464,20 @@ public class CheckoutPanel extends JPanel {
 
         JPanel expCol = new JPanel(new BorderLayout(0, 6));
         expCol.setOpaque(false);
-        expCol.add(createLabel("SKTT (AA/YY)"), BorderLayout.NORTH);
-        cardExpiryField = createInputField("AA/YY");
-        expCol.add(cardExpiryField, BorderLayout.CENTER);
+        expCol.add(createLabel("Son Kullanma Tarihi"), BorderLayout.NORTH);
+
+        JPanel expCombosRow = new JPanel(new GridLayout(1, 2, 8, 0));
+        expCombosRow.setOpaque(false);
+
+        cardExpMonthCombo = createStyledComboBox(new String[]{
+                "Ay", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"
+        });
+        cardExpYearCombo = createStyledComboBox(new String[]{"Yıl"});
+        populateExpiryYearOptions();
+
+        expCombosRow.add(cardExpMonthCombo);
+        expCombosRow.add(cardExpYearCombo);
+        expCol.add(expCombosRow, BorderLayout.CENTER);
 
         JPanel cvvCol = new JPanel(new BorderLayout(0, 6));
         cvvCol.setOpaque(false);
@@ -494,13 +563,197 @@ public class CheckoutPanel extends JPanel {
         return card;
     }
 
+    private void populateExpiryYearOptions() {
+        if (cardExpYearCombo == null) {
+            return;
+        }
+        cardExpYearCombo.removeAllItems();
+        cardExpYearCombo.addItem("Yıl");
+        int baseYear = Year.now().getValue();
+        for (int y = baseYear; y <= baseYear + 10; y++) {
+            cardExpYearCombo.addItem(String.valueOf(y));
+        }
+        cardExpYearCombo.setSelectedIndex(0);
+    }
+
+    private JComboBox<String> createStyledComboBox(String[] items) {
+        JComboBox<String> combo = new JComboBox<>(items);
+        combo.setFont(LunenTheme.FONT_BODY);
+        combo.setForeground(LunenTheme.TEXT_PRIMARY);
+        combo.setBackground(LunenTheme.BG_CARD);
+        combo.setPreferredSize(new Dimension(84, 40));
+        combo.setMinimumSize(new Dimension(72, 40));
+        combo.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        return combo;
+    }
+
+    private JPanel buildSuccessView() {
+        JPanel outerHost = new JPanel(null) {
+            @Override
+            public Dimension getPreferredSize() {
+                Component card = getComponentCount() > 0 ? getComponent(0) : null;
+                int cardH = card != null ? card.getPreferredSize().height : 420;
+                return new Dimension(560, cardH + 56);
+            }
+
+            @Override
+            public Dimension getMinimumSize() {
+                return getPreferredSize();
+            }
+
+            @Override
+            public void doLayout() {
+                if (getComponentCount() == 0) return;
+                Component card = getComponent(0);
+                int w = getWidth();
+                int h = getHeight();
+                int targetW = Math.min(540, Math.max(320, w - 24));
+                card.setSize(targetW, Math.max(1, card.getHeight()));
+                int targetH = card.getPreferredSize().height;
+                int x = Math.max(0, (w - targetW) / 2);
+                int y = Math.max(24, (h - targetH) / 2);
+                card.setBounds(x, y, targetW, targetH);
+            }
+        };
+        outerHost.setOpaque(false);
+
+        JPanel successCard = LunenComponents.createCardPanel(new GridBagLayout(), 36);
+        int r = 0;
+
+        // 1. Graphics2D ile keskin çizilmiş yeşil daire + yumuşak yeşil hale + beyaz tik simgesi
+        JLabel checkIconLbl = new JLabel(createSuccessCheckIcon(76), SwingConstants.CENTER);
+        addCenteredRow(successCard, checkIconLbl, r++, 0, 18);
+
+        // 2. Başlık
+        JLabel heading = new JLabel("Siparişiniz Başarıyla Oluşturuldu!", SwingConstants.CENTER);
+        heading.setFont(LunenTheme.FONT_H1);
+        heading.setForeground(LunenTheme.TEXT_PRIMARY);
+        addCenteredRow(successCard, heading, r++, 0, 10);
+
+        // 3. Açıklama metni
+        JLabel desc = new JLabel("Siparişinizin durumunu buradan görüntüleyebilirsiniz.", SwingConstants.CENTER);
+        desc.setFont(LunenTheme.FONT_BODY);
+        desc.setForeground(LunenTheme.TEXT_SECONDARY);
+        addCenteredRow(successCard, desc, r++, 0, 22);
+
+        // 4. Özet Kutusu (#Sipariş No, Toplam Tutar, Ödeme Yöntemi)
+        LunenComponents.RoundedPanel summaryBox = new LunenComponents.RoundedPanel(
+                new GridBagLayout(), LunenTheme.RADIUS_MD, LunenTheme.BG_PAGE, LunenTheme.BORDER
+        );
+        summaryBox.setBorder(BorderFactory.createEmptyBorder(14, 18, 14, 18));
+
+        successOrderIdValLbl = new JLabel("#0", SwingConstants.RIGHT);
+        successOrderIdValLbl.setFont(LunenTheme.FONT_BODY_BOLD);
+        successOrderIdValLbl.setForeground(LunenTheme.PRIMARY);
+
+        successTotalValLbl = new JLabel("0,00 TL", SwingConstants.RIGHT);
+        successTotalValLbl.setFont(LunenTheme.FONT_BODY_BOLD);
+        successTotalValLbl.setForeground(LunenTheme.ACCENT);
+
+        successMethodValLbl = new JLabel("-", SwingConstants.RIGHT);
+        successMethodValLbl.setFont(LunenTheme.FONT_BODY_BOLD);
+        successMethodValLbl.setForeground(LunenTheme.TEXT_PRIMARY);
+
+        int sr = 0;
+        addFullRow(summaryBox, createPairRow("Sipariş Numarası", successOrderIdValLbl), sr++, 0, 8);
+        addFullRow(summaryBox, createPairRow("Toplam Tutar", successTotalValLbl), sr++, 0, 8);
+        addFullRow(summaryBox, createPairRow("Ödeme Yöntemi", successMethodValLbl), sr, 0, 0);
+        addFullRow(successCard, summaryBox, r++, 0, 24);
+
+        // 5. Aksiyon Butonları
+        JButton goToOrdersBtn = LunenComponents.createPrimaryButton("Siparişlerime Git");
+        goToOrdersBtn.setPreferredSize(new Dimension(200, 44));
+        goToOrdersBtn.addActionListener(e -> {
+            if (onGoToOrders != null) onGoToOrders.run();
+        });
+        addFullRow(successCard, goToOrdersBtn, r++, 0, 10);
+
+        JButton continueShoppingBtn = LunenComponents.createSecondaryButton("Alışverişe Devam Et");
+        continueShoppingBtn.setPreferredSize(new Dimension(200, 42));
+        continueShoppingBtn.addActionListener(e -> {
+            if (onContinueShopping != null) onContinueShopping.run();
+        });
+        addFullRow(successCard, continueShoppingBtn, r, 0, 0);
+
+        outerHost.add(successCard);
+        return outerHost;
+    }
+
+    private Icon createSuccessCheckIcon(int size) {
+        return new Icon() {
+            @Override
+            public void paintIcon(Component c, Graphics g, int x, int y) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.translate(x, y);
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+
+                // Yumuşak yeşil dış hale
+                g2.setColor(LunenTheme.SUCCESS_SOFT);
+                g2.fill(new Ellipse2D.Float(0, 0, size, size));
+
+                // İç koyu yeşil daire
+                float innerPad = size * 0.14f;
+                float innerD = size - (innerPad * 2f);
+                g2.setColor(LunenTheme.SUCCESS);
+                g2.fill(new Ellipse2D.Float(innerPad, innerPad, innerD, innerD));
+
+                // Beyaz pürüzsüz tik işareti
+                g2.setColor(Color.WHITE);
+                g2.setStroke(new BasicStroke(3.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                Path2D check = new Path2D.Float();
+                check.moveTo(size * 0.33f, size * 0.52f);
+                check.lineTo(size * 0.46f, size * 0.65f);
+                check.lineTo(size * 0.68f, size * 0.38f);
+                g2.draw(check);
+
+                g2.dispose();
+            }
+
+            @Override
+            public int getIconWidth() {
+                return size;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return size;
+            }
+        };
+    }
+
+    private void addCenteredRow(JPanel panel, JComponent comp, int row, int topGap, int bottomGap) {
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.gridy = row;
+        gbc.weightx = 1.0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.CENTER;
+        gbc.insets = new Insets(topGap, 0, bottomGap, 0);
+        panel.add(comp, gbc);
+    }
+
     private void submitCardPayment() {
         cardErrorLabel.setText(" ");
         try {
+            if (cardExpMonthCombo.getSelectedIndex() <= 0 || cardExpYearCombo.getSelectedIndex() <= 0) {
+                cardErrorLabel.setText("Lütfen kartın son kullanma ay ve yılını seçin.");
+                return;
+            }
+            String monthStr = String.valueOf(cardExpMonthCombo.getSelectedItem());
+            String yearStr = String.valueOf(cardExpYearCombo.getSelectedItem());
+            String shortYear = yearStr.length() >= 2 ? yearStr.substring(yearStr.length() - 2) : yearStr;
+            String combinedExpiry = monthStr + "/" + shortYear;
+
+            if (!ValidationUtil.isValidCardExpiry(combinedExpiry)) {
+                cardErrorLabel.setText("Kartın son kullanma tarihi geçmiş olamaz. Lütfen geçerli bir ay/yıl seçin.");
+                return;
+            }
+
             Payment payment = PaymentFactory.createCreditCardPayment(
                     cardHolderField.getText().trim(),
                     cardNumberField.getText().trim(),
-                    cardExpiryField.getText().trim(),
+                    combinedExpiry,
                     cardCvvField.getText().trim()
             );
             // Ödeme bilgilerini doğrula ve referans numarası üret
@@ -714,4 +967,29 @@ public class CheckoutPanel extends JPanel {
     public LunenFooter getFooter() { return footer; }
     public void setOnBackToCart(Runnable onBackToCart) { this.onBackToCart = onBackToCart; }
     public void setOnCheckoutSubmit(CheckoutSubmitHandler onCheckoutSubmit) { this.onCheckoutSubmit = onCheckoutSubmit; }
+    public void setOnGoToOrders(Runnable onGoToOrders) { this.onGoToOrders = onGoToOrders; }
+    public void setOnContinueShopping(Runnable onContinueShopping) { this.onContinueShopping = onContinueShopping; }
+
+    /**
+     * Yalnızca o an görünür olan kartın yüksekliğini baz alan CardLayout;
+     * böylece kısa başarı ekranında uzun ödeme formunun boş yüksekliği kalmaz.
+     */
+    private static class ActiveViewCardLayout extends CardLayout {
+        @Override
+        public Dimension preferredLayoutSize(Container parent) {
+            Insets in = parent.getInsets();
+            for (Component comp : parent.getComponents()) {
+                if (comp.isVisible()) {
+                    Dimension d = comp.getPreferredSize();
+                    return new Dimension(d.width + in.left + in.right, d.height + in.top + in.bottom);
+                }
+            }
+            return super.preferredLayoutSize(parent);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(Container parent) {
+            return preferredLayoutSize(parent);
+        }
+    }
 }
