@@ -3,18 +3,27 @@ package com.lunen;
 import com.lunen.dao.AddressDAO;
 import com.lunen.dao.BannerDAO;
 import com.lunen.dao.CartDAO;
+import com.lunen.dao.CategoryDAO;
 import com.lunen.dao.FavoriteDAO;
+import com.lunen.dao.NotificationDAO;
+import com.lunen.dao.OrderDAO;
+import com.lunen.dao.ProductDAO;
 import com.lunen.dao.ReviewDAO;
 import com.lunen.dao.UserDAO;
-import com.lunen.db.DatabaseConnection;
 import com.lunen.db.DatabaseInitializer;
 import com.lunen.model.Banner;
+import com.lunen.model.CartItem;
 import com.lunen.model.Category;
+import com.lunen.model.CreditCardPayment;
+import com.lunen.model.Notification;
+import com.lunen.model.Order;
+import com.lunen.model.OrderItem;
+import com.lunen.model.OrderStatus;
+import com.lunen.model.OrderStatusHistory;
 import com.lunen.model.Product;
-import com.lunen.model.ProductOption;
-import com.lunen.model.ProductOptionValue;
 import com.lunen.model.ProductVariant;
 import com.lunen.model.User;
+import com.lunen.patterns.builder.CustomPCBuilder;
 import com.lunen.security.Permission;
 import com.lunen.security.SessionManager;
 import com.lunen.ui.admin.AdminShellPanel;
@@ -22,8 +31,10 @@ import com.lunen.ui.auth.LoginPanel;
 import com.lunen.ui.customer.AccountPanel;
 import com.lunen.ui.customer.AddressFormPanel;
 import com.lunen.ui.customer.CartPanel;
+import com.lunen.ui.customer.CatalogFilterPanel;
 import com.lunen.ui.customer.CheckoutPanel;
 import com.lunen.ui.customer.CustomPCPanel;
+import com.lunen.ui.customer.LunenSearchOverlay;
 import com.lunen.ui.customer.ProductDetailPanel;
 import com.lunen.ui.theme.LunenCategoryStrip;
 import com.lunen.ui.theme.LunenComponents;
@@ -41,18 +52,16 @@ import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -68,12 +77,19 @@ public class Main {
     }
 
     private static void openAppShell() {
+        // Taraf A DAO'ları
         UserDAO userDAO = new UserDAO();
         CartDAO cartDAO = new CartDAO();
         AddressDAO addressDAO = new AddressDAO();
         FavoriteDAO favoriteDAO = new FavoriteDAO();
         ReviewDAO reviewDAO = new ReviewDAO();
         BannerDAO bannerDAO = new BannerDAO();
+
+        // Taraf B DAO'ları (Canlı Veritabanı Bağlantısı)
+        CategoryDAO categoryDAO = new CategoryDAO();
+        ProductDAO productDAO = new ProductDAO();
+        OrderDAO orderDAO = new OrderDAO();
+        NotificationDAO notificationDAO = new NotificationDAO();
 
         JFrame frame = new JFrame("LUNEN — Oyuncu Ekipmanları & PC Mağazası");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -88,30 +104,30 @@ public class Main {
         Deque<String> navHistory = new ArrayDeque<>();
         final String[] currentPage = {"HOME"};
         final String[] pendingAfterAuth = {null};
-        final Product[] lastViewedProduct = {null};
+        final Integer[] lastViewedProductId = {null};
 
-        // 1. Ortak Header
+        // 1. Ortak Header (Kategoriler ve Markalar canlı DAO'lardan beslenir)
         LunenHeader header = new LunenHeader();
-        header.setCategories(demoCategories());
-        header.setBrands(List.of(
-                "8BitDo", "AMD", "ASUS", "Corsair", "G.Skill",
-                "Kingston", "Lian Li", "LUNEN", "MSI", "NVIDIA",
-                "NZXT", "Samsung", "Wraith"
-        ));
+        Runnable syncHeaderCatalog = () -> {
+            header.setCategories(loadOrderedCategories(categoryDAO));
+            header.setBrands(loadActiveBrands(productDAO));
+        };
+        syncHeaderCatalog.run();
 
         // 2. Tek Pencere İçindeki Tüm Paneller
         JPanel homeSlot = new JPanel(new BorderLayout());
         LunenFooter homeFooter = new LunenFooter();
         LoginPanel loginPanel = new LoginPanel(userDAO);
+        CatalogFilterPanel catalogFilterPanel = new CatalogFilterPanel(categoryDAO, productDAO, favoriteDAO);
         ProductDetailPanel detailPanel = new ProductDetailPanel(cartDAO, favoriteDAO, reviewDAO);
         CartPanel cartPanel = new CartPanel(cartDAO, addressDAO);
         AddressFormPanel addressFormPanel = new AddressFormPanel(addressDAO);
         CheckoutPanel checkoutPanel = new CheckoutPanel();
         AccountPanel accountPanel = new AccountPanel(userDAO, addressDAO, favoriteDAO);
-        CustomPCPanel customPCPanel = new CustomPCPanel(cartDAO, Main::loadPcPartsFromDb);
+        CustomPCPanel customPCPanel = new CustomPCPanel(cartDAO, () -> loadPcPartsViaProductDAO(productDAO));
         AdminShellPanel adminShellPanel = new AdminShellPanel(bannerDAO);
-
-        Map<Integer, Product> seedCatalog = buildSeedCatalog(reviewDAO);
+        LunenSearchOverlay searchOverlay = new LunenSearchOverlay(categoryDAO, productDAO);
+        frame.setGlassPane(searchOverlay);
 
         Runnable syncHeaderWithSession = () -> {
             SessionManager sm = SessionManager.getInstance();
@@ -137,13 +153,21 @@ public class Main {
                 cartPanel.refreshData();
             } else if ("ACCOUNT".equals(target)) {
                 accountPanel.refreshAll();
+            } else if ("CATALOG".equals(target)) {
+                catalogFilterPanel.refreshCurrentResults();
             } else if ("PC_BUILDER".equals(target)) {
                 customPCPanel.refreshData();
             } else if ("ADMIN".equals(target)) {
                 adminShellPanel.refreshForCurrentUser();
-            } else if ("DETAIL".equals(target) && lastViewedProduct[0] != null) {
-                Product p = lastViewedProduct[0];
-                detailPanel.loadProduct(p, demoOptionsFor(p.getId()), demoVariantsFor(p.getId()));
+            } else if ("DETAIL".equals(target) && lastViewedProductId[0] != null) {
+                Product fresh = productDAO.getProductById(lastViewedProductId[0]);
+                if (fresh != null) {
+                    detailPanel.loadProduct(
+                            fresh,
+                            productDAO.getOptionsWithValues(fresh.getId()),
+                            productDAO.getVariantsByProductId(fresh.getId(), true)
+                    );
+                }
             }
             syncHeaderWithSession.run();
             currentPage[0] = target;
@@ -159,6 +183,7 @@ public class Main {
             pendingAfterAuth[0] = afterTarget;
             String backLabel = switch (currentPage[0]) {
                 case "DETAIL" -> "Ürüne Dön";
+                case "CATALOG" -> "Kataloğa Dön";
                 case "PC_BUILDER" -> "PC Toplamaya Dön";
                 default -> "Mağazaya Dön";
             };
@@ -168,6 +193,7 @@ public class Main {
 
         Runnable showHome = () -> {
             navHistory.clear();
+            syncHeaderCatalog.run();
             navigateTo.accept("HOME", false);
         };
 
@@ -209,29 +235,47 @@ public class Main {
                 JOptionPane.INFORMATION_MESSAGE
         );
 
+        Consumer<Category> openCatalogByCategory = cat -> {
+            catalogFilterPanel.openWithCategory(cat);
+            navigateTo.accept("CATALOG", true);
+        };
+
         Consumer<Product> openProductDetail = product -> {
             if (product == null) return;
-            lastViewedProduct[0] = product;
+            Product fresh = productDAO.getProductById(product.getId());
+            if (fresh == null) return;
+
+            searchOverlay.recordViewedProduct(fresh);
+            lastViewedProductId[0] = fresh.getId();
             String backLabel = switch (currentPage[0]) {
                 case "CART" -> "Sepete Dön";
                 case "ACCOUNT" -> "Hesabıma Dön";
+                case "CATALOG" -> "Kataloğa Dön";
                 default -> "Ana Sayfaya Dön";
             };
             detailPanel.setBackButtonText(backLabel);
-            detailPanel.loadProduct(product, demoOptionsFor(product.getId()), demoVariantsFor(product.getId()));
+            detailPanel.loadProduct(
+                    fresh,
+                    productDAO.getOptionsWithValues(fresh.getId()),
+                    productDAO.getVariantsByProductId(fresh.getId(), true)
+            );
             navigateTo.accept("DETAIL", true);
         };
 
         Runnable[] rebuildHomeRef = new Runnable[1];
         rebuildHomeRef[0] = () -> {
+            syncHeaderCatalog.run();
             homeSlot.removeAll();
             homeSlot.add(
-                    buildHomeView(frame, bannerDAO, favoriteDAO, seedCatalog, openProductDetail, showPcBuilder,
+                    buildHomeView(
+                            frame, bannerDAO, categoryDAO, productDAO, favoriteDAO,
+                            openProductDetail, openCatalogByCategory, showPcBuilder,
                             msg -> {
                                 openAuth.accept(msg, null);
                                 rebuildHomeRef[0].run();
                             },
-                            homeFooter),
+                            homeFooter
+                    ),
                     BorderLayout.CENTER
             );
             homeSlot.revalidate();
@@ -267,9 +311,32 @@ public class Main {
         header.setOnLoginClick(() -> openAuth.accept(null, null));
         header.setOnPcBuilderClick(showPcBuilder);
         header.setOnContactClick(showContact);
-        header.setOnCategorySelect(cat -> JOptionPane.showMessageDialog(frame, "Kategori sayfası (ProductDAO sonrası): " + cat.getName()));
-        header.setOnBrandSelect(brand -> JOptionPane.showMessageDialog(frame, "Marka ürünleri (ProductDAO sonrası): " + brand));
-        header.setOnSearch(query -> JOptionPane.showMessageDialog(frame, "Arama sorgusu (ProductDAO sonrası): " + query));
+        header.setOnCategorySelect(openCatalogByCategory);
+        header.setOnBrandSelect(brand -> {
+            catalogFilterPanel.openWithBrand(brand);
+            navigateTo.accept("CATALOG", true);
+        });
+        header.setOnSearchBarOpen(seedText -> searchOverlay.showOverlay(seedText));
+        header.setOnSearch(query -> {
+            searchOverlay.recordSearchQuery(query);
+            catalogFilterPanel.openWithSearch(query);
+            header.clearSearch();
+            navigateTo.accept("CATALOG", true);
+        });
+
+        // 4a. Tek Pencere Spotlight Arama Katmanı (LunenSearchOverlay) Bağlantıları
+        searchOverlay.setOnProductSelect(openProductDetail);
+        searchOverlay.setOnSubmitCriteria(criteria -> {
+            catalogFilterPanel.openWithCriteria(criteria);
+            navigateTo.accept("CATALOG", true);
+        });
+
+        // 4b. Katalog Arama & Filtreleme Bağlantıları
+        catalogFilterPanel.setOnBack(goBack);
+        catalogFilterPanel.setOnProductSelect(openProductDetail);
+        catalogFilterPanel.setOnFavoriteChanged(rebuildHomeRef[0]);
+        catalogFilterPanel.setOnAuthRequired(msg -> openAuth.accept(msg, "CATALOG"));
+        catalogFilterPanel.setOnSearchRecorded(searchOverlay::recordSearchQuery);
 
         // 5. Ürün Detay Bağlantıları
         detailPanel.setOnBack(goBack);
@@ -281,7 +348,7 @@ public class Main {
         cartPanel.setOnBack(goBack);
         cartPanel.setOnCartCountChanged(header::setCartCount);
         cartPanel.setOnProductClick(productId -> {
-            Product target = seedCatalog.get(productId);
+            Product target = productDAO.getProductById(productId);
             if (target != null) {
                 openProductDetail.accept(target);
             }
@@ -318,22 +385,142 @@ public class Main {
             }
         });
 
-        // 7. Ödeme Bağlantıları
+        // 7. Canlı Ödeme & Sipariş Oluşturma (Taraf B CheckoutFacade eklendiğinde tek satırla devredilebilir)
         checkoutPanel.setOnBackToCart(goBack);
         checkoutPanel.setOnCheckoutSubmit((payment, address, note, items, sub, ship, grand) -> {
-            JOptionPane.showMessageDialog(
-                    frame,
-                    "Ödeme doğrulaması başarılı!\nYöntem: " + payment.getMethodName()
-                            + "\nReferans: " + payment.getPaymentReference()
-                            + "\nTeslimat: " + address.getTitle()
-                            + "\nToplam: " + LunenTheme.formatPrice(grand),
-                    "LUNEN — Ödeme Testi",
-                    JOptionPane.INFORMATION_MESSAGE
-            );
-            showHome.run();
+            User activeUser = SessionManager.getInstance().getCurrentUser();
+            try {
+                Order order = new Order();
+                order.setUserId(activeUser.getId());
+                order.setSubtotalAmount(sub);
+                order.setShippingFee(ship);
+                order.setTotalAmount(grand);
+                order.setShippingAddressTitle(address.getTitle());
+                order.setShippingAddress(
+                        address.getRecipientFullName() + " (" + address.getPhone() + ") — " + address.getFormattedAddress()
+                );
+                order.setOrderNote(note);
+                order.setPaymentMethod(payment instanceof CreditCardPayment ? "KART" : "IBAN");
+                order.setPaymentRef(payment.getPaymentReference());
+                order.setStatus(OrderStatus.CREATED);
+
+                List<OrderItem> orderItems = new ArrayList<>();
+                for (CartItem ci : items) {
+                    OrderItem oi = new OrderItem();
+                    oi.setVariantId(ci.getVariantId());
+                    oi.setProductName(ci.getProductName());
+                    oi.setVariantName(ci.getVariantName());
+                    oi.setQuantity(ci.getQuantity());
+                    oi.setUnitPrice(ci.getUnitPrice());
+                    oi.setBundleName(ci.getBundleName());
+                    orderItems.add(oi);
+                }
+
+                int orderId = orderDAO.createOrder(order, orderItems);
+
+                // Stok düşümü ve kritik stok (<10) uyarısı
+                for (OrderItem oi : orderItems) {
+                    productDAO.changeVariantStock(oi.getVariantId(), -oi.getQuantity());
+                    ProductVariant updatedVariant = productDAO.getVariantById(oi.getVariantId());
+                    if (updatedVariant != null && updatedVariant.getStock() < 10) {
+                        notificationDAO.addNotification(new Notification(
+                                orderId,
+                                null,
+                                "STOCK_ALERT",
+                                "Kritik stok uyarısı: " + oi.getProductName() + " (" + oi.getVariantName()
+                                        + ") kalan stok: " + updatedVariant.getStock()
+                        ));
+                    }
+                }
+
+                // Başlangıç durum geçmişi ve müşteri sipariş bildirimi
+                orderDAO.addStatusHistory(new OrderStatusHistory(
+                        orderId, null, OrderStatus.CREATED.name(), activeUser.getId()
+                ));
+                notificationDAO.addNotification(new Notification(
+                        orderId,
+                        activeUser.getId(),
+                        "CUSTOMER",
+                        "#" + orderId + " numaralı siparişiniz başarıyla oluşturuldu ("
+                                + LunenTheme.formatPrice(grand) + " · Referans: " + payment.getPaymentReference() + ")."
+                ));
+
+                cartDAO.clearCart(activeUser.getId());
+                syncHeaderWithSession.run();
+                rebuildHomeRef[0].run();
+
+                String methodDisplay = (payment instanceof CreditCardPayment)
+                        ? "Kredi / Banka Kartı"
+                        : "Havale / EFT (IBAN)";
+                navHistory.clear();
+                checkoutPanel.showOrderSuccess(orderId, grand, methodDisplay);
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(
+                        frame,
+                        ex.getMessage() != null ? ex.getMessage() : "Sipariş oluşturulurken bir hata oluştu.",
+                        "Sipariş Hatası",
+                        JOptionPane.WARNING_MESSAGE
+                );
+            }
+        });
+        checkoutPanel.setOnGoToOrders(() -> {
+            navHistory.clear();
+            navigateTo.accept("ACCOUNT", false);
+            accountPanel.selectTab(AccountPanel.TAB_ORDERS);
+        });
+        checkoutPanel.setOnContinueShopping(showHome);
+
+        // 8. Hesabım (Siparişlerim & Bildirimlerim Köprüleri)
+        accountPanel.setOrdersBridge(new AccountPanel.OrdersBridge() {
+            @Override
+            public List<Order> getOrdersForUser(int userId) {
+                return orderDAO.getOrdersByUserId(userId);
+            }
+
+            @Override
+            public List<OrderStatusHistory> getStatusHistory(int orderId) {
+                return orderDAO.getStatusHistory(orderId);
+            }
+
+            @Override
+            public void cancelOrder(Order order) {
+                if (order.getStatus() != OrderStatus.CREATED && order.getStatus() != OrderStatus.APPROVED) {
+                    throw new IllegalStateException("Bu aşamadaki sipariş iptal edilemez.");
+                }
+                User active = SessionManager.getInstance().getCurrentUser();
+                OrderStatus oldStatus = order.getStatus();
+
+                orderDAO.updateOrderStatus(order.getId(), OrderStatus.CANCELLED);
+
+                // İptal edilen siparişteki tüm varyant stoklarını geri yükle
+                List<OrderItem> itemsToRestore = order.getItems() != null && !order.getItems().isEmpty()
+                        ? order.getItems()
+                        : orderDAO.getOrderItems(order.getId());
+                for (OrderItem oi : itemsToRestore) {
+                    productDAO.changeVariantStock(oi.getVariantId(), oi.getQuantity());
+                }
+
+                orderDAO.addStatusHistory(new OrderStatusHistory(
+                        order.getId(), oldStatus.name(), OrderStatus.CANCELLED.name(), active.getId()
+                ));
+                notificationDAO.addNotification(new Notification(
+                        order.getId(),
+                        order.getUserId(),
+                        "CUSTOMER",
+                        "#" + order.getId() + " numaralı siparişiniz iptal edildi ve ürün stokları iade edildi."
+                ));
+                rebuildHomeRef[0].run();
+            }
         });
 
-        // 8. Hesabım Bağlantıları
+        accountPanel.setNotificationsBridge(userId -> {
+            SessionManager sm = SessionManager.getInstance();
+            if (!sm.isLoggedIn() || sm.getCurrentUser().getId() != userId) {
+                return Collections.emptyList();
+            }
+            return notificationDAO.getNotificationsByUserId(userId);
+        });
+
         accountPanel.setOnBack(goBack);
         accountPanel.setOnProductClick(openProductDetail);
         accountPanel.setOnProfileNameUpdated(newName -> syncHeaderWithSession.run());
@@ -377,6 +564,7 @@ public class Main {
         for (LunenFooter f : List.of(
                 homeFooter,
                 loginPanel.getFooter(),
+                catalogFilterPanel.getFooter(),
                 detailPanel.getFooter(),
                 cartPanel.getFooter(),
                 addressFormPanel.getFooter(),
@@ -398,6 +586,7 @@ public class Main {
 
         pageHost.add(homeSlot, "HOME");
         pageHost.add(loginPanel, "AUTH");
+        pageHost.add(catalogFilterPanel, "CATALOG");
         pageHost.add(detailPanel, "DETAIL");
         pageHost.add(cartPanel, "CART");
         pageHost.add(addressFormPanel, "ADDRESS_FORM");
@@ -411,17 +600,19 @@ public class Main {
         frame.setVisible(true);
     }
 
-    private static JPanel buildHomeView(JFrame frame, BannerDAO bannerDAO, FavoriteDAO favoriteDAO,
-                                        Map<Integer, Product> catalog,
-                                        Consumer<Product> openDetail, Runnable openPcBuilder,
-                                        Consumer<String> onAuthRequired, LunenFooter footer) {
+    private static JPanel buildHomeView(JFrame frame, BannerDAO bannerDAO,
+                                        CategoryDAO categoryDAO, ProductDAO productDAO, FavoriteDAO favoriteDAO,
+                                        Consumer<Product> openDetail, Consumer<Category> openCategory,
+                                        Runnable openPcBuilder, Consumer<String> onAuthRequired,
+                                        LunenFooter footer) {
         LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
+        List<Category> categories = loadOrderedCategories(categoryDAO);
 
-        // Hero Banner: banners tablosundan BannerDAO ile canlı beslenir
+        // 1. Canlı Hero Banner (BannerDAO)
         List<Banner> activeBanners = bannerDAO.getActiveBanners();
         List<LunenHeroBanner.HeroSlide> slides = new ArrayList<>();
         for (Banner banner : activeBanners) {
-            Runnable slideAction = resolveBannerAction(frame, banner, catalog, openDetail, openPcBuilder);
+            Runnable slideAction = resolveBannerAction(banner, categories, productDAO, openDetail, openCategory, openPcBuilder);
             slides.add(new LunenHeroBanner.HeroSlide(
                     banner.getTitle(),
                     banner.getSubtitle(),
@@ -442,9 +633,10 @@ public class Main {
         hero.setSlides(slides);
         page.addSection(hero, 20);
 
+        // 2. Canlı Kategori Şeridi (CategoryDAO)
         LunenCategoryStrip catStrip = new LunenCategoryStrip();
-        catStrip.setCategories(demoCategories());
-        catStrip.setOnCategorySelect(cat -> JOptionPane.showMessageDialog(frame, "Kategori sayfası (ProductDAO sonrası): " + cat.getName()));
+        catStrip.setCategories(categories);
+        catStrip.setOnCategorySelect(openCategory);
         page.addSection(catStrip, 26);
 
         SessionManager sm = SessionManager.getInstance();
@@ -452,38 +644,56 @@ public class Main {
                 ? favoriteDAO.getFavoriteProductIds(sm.getCurrentUser().getId())
                 : Collections.emptySet();
 
-        LunenProductShelf newestShelf = new LunenProductShelf("En Yeni Ürünler", null, null);
-        newestShelf.setCards(buildCards(frame, favoriteDAO, favIds, openDetail, onAuthRequired, List.of(
-                catalog.get(20), catalog.get(19), catalog.get(3),
-                catalog.get(6), catalog.get(1), catalog.get(2)
-        )));
-        page.addSection(newestShelf, 28);
+        // 3. Canlı Vitrin Rafları (ProductDAO — PC bileşenleri hariç mağaza ürünleri)
+        List<Product> newestRaw = productDAO.getNewestActiveProducts(30);
+        List<Product> newestStoreProducts = new ArrayList<>();
+        for (Product p : newestRaw) {
+            if (p.getPcPartType() == null || p.getPcPartType().isBlank()) {
+                newestStoreProducts.add(p);
+                if (newestStoreProducts.size() == 6) break;
+            }
+        }
+        if (!newestStoreProducts.isEmpty()) {
+            LunenProductShelf newestShelf = new LunenProductShelf("En Yeni Ürünler", "Tümünü Gör", () -> openCategory.accept(null));
+            newestShelf.setCards(buildCards(frame, productDAO, favoriteDAO, favIds, openDetail, onAuthRequired, newestStoreProducts));
+            page.addSection(newestShelf, 28);
+        }
 
-        LunenProductShelf recommendedShelf = new LunenProductShelf("Sizin İçin Önerilenler", null, null);
-        recommendedShelf.setCards(buildCards(frame, favoriteDAO, favIds, openDetail, onAuthRequired, List.of(
-                catalog.get(1), catalog.get(3), catalog.get(4),
-                catalog.get(5), catalog.get(19), catalog.get(20)
-        )));
-        page.addSection(recommendedShelf, 30);
+        List<Product> allActive = productDAO.getAllProducts(true);
+        List<Product> recommended = new ArrayList<>();
+        for (Product p : allActive) {
+            if (p.getPcPartType() == null || p.getPcPartType().isBlank()) {
+                recommended.add(p);
+            }
+        }
+        recommended.sort(Comparator.comparingDouble(Product::getAverageRating).reversed()
+                .thenComparingInt(Product::getReviewCount).reversed()
+                .thenComparingInt(Product::getId));
+        if (recommended.size() > 6) {
+            recommended = recommended.subList(0, 6);
+        }
+        if (!recommended.isEmpty()) {
+            LunenProductShelf recommendedShelf = new LunenProductShelf("Sizin İçin Önerilenler", null, null);
+            recommendedShelf.setCards(buildCards(frame, productDAO, favoriteDAO, favIds, openDetail, onAuthRequired, recommended));
+            page.addSection(recommendedShelf, 30);
+        }
 
-        Map<String, List<Product>> shelvesByCategory = new LinkedHashMap<>();
-        shelvesByCategory.put("Mouse", List.of(catalog.get(1)));
-        shelvesByCategory.put("Klavye", List.of(catalog.get(3)));
-        shelvesByCategory.put("Kulaklık", List.of(catalog.get(4)));
-        shelvesByCategory.put("Mousepad", List.of(catalog.get(2)));
-        shelvesByCategory.put("Monitör", List.of(catalog.get(5)));
-        shelvesByCategory.put("Gamepad", List.of(catalog.get(19)));
-        shelvesByCategory.put("Koltuk", List.of(catalog.get(20)));
-        shelvesByCategory.put("Masaüstü PC", List.of(catalog.get(6)));
-
-        for (Map.Entry<String, List<Product>> entry : shelvesByCategory.entrySet()) {
-            String catName = entry.getKey();
+        // 4. Kategori Bazlı Canlı Raflar
+        for (Category cat : categories) {
+            if ("PC Bileşenleri".equalsIgnoreCase(cat.getName())) {
+                continue; // PC bileşenleri Kendi PC'ni Topla ve Kategori/Arama kataloğunda gösterilir
+            }
+            List<Product> catProducts = productDAO.searchActiveProducts(null, cat.getId(), null, null);
+            if (catProducts.isEmpty()) continue;
+            if (catProducts.size() > 6) {
+                catProducts = catProducts.subList(0, 6);
+            }
             LunenProductShelf catShelf = new LunenProductShelf(
-                    catName,
+                    cat.getName(),
                     "Tümünü Gör",
-                    () -> JOptionPane.showMessageDialog(frame, catName + " kategorisinin tüm ürünleri (ProductDAO sonrası) listelenecek.")
+                    () -> openCategory.accept(cat)
             );
-            catShelf.setCards(buildCards(frame, favoriteDAO, favIds, openDetail, onAuthRequired, entry.getValue()));
+            catShelf.setCards(buildCards(frame, productDAO, favoriteDAO, favIds, openDetail, onAuthRequired, catProducts));
             page.addSection(catShelf, 26);
         }
 
@@ -494,19 +704,13 @@ public class Main {
         return wrapper;
     }
 
-    private static List<LunenProductCard> buildCards(JFrame frame, FavoriteDAO favoriteDAO, Set<Integer> favIds,
-                                                     Consumer<Product> openDetail, Consumer<String> onAuthRequired,
-                                                     List<Product> products) {
+    private static List<LunenProductCard> buildCards(JFrame frame, ProductDAO productDAO, FavoriteDAO favoriteDAO,
+                                                     Set<Integer> favIds, Consumer<Product> openDetail,
+                                                     Consumer<String> onAuthRequired, List<Product> products) {
         List<LunenProductCard> cards = new ArrayList<>();
         for (Product p : products) {
             if (p == null) continue;
-            Integer lowStock = switch (p.getId()) {
-                case 3 -> 4;
-                case 5 -> 5;
-                case 6 -> 6;
-                case 20 -> 5;
-                default -> null;
-            };
+            Integer lowStock = computeMinPositiveVariantStock(productDAO, p.getId());
             cards.add(new LunenProductCard(
                     p,
                     favIds.contains(p.getId()),
@@ -529,154 +733,25 @@ public class Main {
         return cards;
     }
 
-    private static Map<Integer, Product> buildSeedCatalog(ReviewDAO reviewDAO) {
-        Map<Integer, Product> map = new LinkedHashMap<>();
-        map.put(1, createSeedProduct(1, "Wraith", "Wraith W1 Wireless Mouse", "54g ultra hafif kablosuz e-spor faresi, 8000Hz polling rate desteği.", 3699.00, "images/mouse_w1_black.png", reviewDAO));
-        map.put(2, createSeedProduct(2, "LUNEN", "Lunen Aim Pro Mousepad", "Pürüzsüz hibrit dokuma yüzey, dikişli düşük profil kenar.", 849.00, "images/mousepad_black.png", reviewDAO));
-        map.put(3, createSeedProduct(3, "LUNEN", "Lunen K65 HE Manyetik Klavye", "%65 kompakt düzen, Rapid Trigger destekli Hall Effect manyetik switch.", 4499.00, "images/keyboard_k65.png", reviewDAO));
-        map.put(4, createSeedProduct(4, "LUNEN", "Lunen Pulse Wireless Kulaklık", "2.4GHz düşük gecikmeli kablosuz bağlantı, 50mm sürücü ve çıkarılabilir mikrofon.", 3299.00, "images/headset_pulse.png", reviewDAO));
-        map.put(5, createSeedProduct(5, "LUNEN", "Lunen Vision 27\" Gaming Monitör", "27 inç QHD Fast IPS panel, 1ms GtG tepki süresi.", 7999.00, "images/monitor_27.png", reviewDAO));
-        map.put(6, createSeedProduct(6, "LUNEN", "LUNEN Nova Ready-1 Hazır Sistem", "Ryzen 5 7500F, RTX 4060 Ti, 16GB DDR5 RAM, 1TB NVMe SSD kurulu hazır sistem.", 42999.00, "images/pc_nova.png", reviewDAO));
-        map.put(19, createSeedProduct(19, "8BitDo", "8BitDo Ultimate 2C Wireless Gamepad", "Drift önleyici Hall Effect analoglar, 1000Hz kablosuz dongle ve ekstra omuz tuşları.", 2199.00, "images/gamepad_black.png", reviewDAO));
-        map.put(20, createSeedProduct(20, "LUNEN", "Lunen Aero Ergonomik Oyuncu Koltuğu", "4D ayarlanabilir kolçak, terletmeyen nefes alan kumaş ve bel desteği.", 8999.00, "images/chair_anthracite.png", reviewDAO));
-        return map;
+    private static Integer computeMinPositiveVariantStock(ProductDAO productDAO, int productId) {
+        List<ProductVariant> variants = productDAO.getVariantsByProductId(productId, true);
+        int totalStock = 0;
+        int minStock = Integer.MAX_VALUE;
+        for (ProductVariant v : variants) {
+            totalStock += Math.max(0, v.getStock());
+            if (v.getStock() > 0 && v.getStock() < minStock) {
+                minStock = v.getStock();
+            }
+        }
+        if (!variants.isEmpty() && totalStock == 0) {
+            return 0;
+        }
+        return (minStock > 0 && minStock < 10) ? minStock : null;
     }
 
-    private static Product createSeedProduct(int id, String brand, String name, String desc,
-                                             double minPrice, String img, ReviewDAO reviewDAO) {
-        Product p = new Product();
-        p.setId(id);
-        p.setBrand(brand);
-        p.setName(name);
-        p.setDescription(desc);
-        p.setMinPrice(minPrice);
-        p.setImagePath(img);
-        p.setAverageRating(reviewDAO.getAverageRating(id));
-        p.setReviewCount(reviewDAO.getReviewCount(id));
-        return p;
-    }
-
-    private static List<Category> demoCategories() {
-        return List.of(
-                new Category(1, "Mouse", "Hafif kablosuz oyuncu fareleri", "images/cat_mouse.png"),
-                new Category(2, "Klavye", "Manyetik ve mekanik klavyeler", "images/cat_keyboard.png"),
-                new Category(3, "Kulaklık", "Düşük gecikmeli gaming ses", "images/cat_headset.png"),
-                new Category(4, "Mousepad", "E-spor hız ve kontrol yüzeyleri", "images/cat_mousepad.png"),
-                new Category(5, "Monitör", "Yüksek Hz IPS gaming paneller", "images/cat_monitor.png"),
-                new Category(6, "Gamepad", "Hall Effect kablosuz kollar", "images/cat_gamepad.png"),
-                new Category(7, "Koltuk", "Ergonomik oyuncu koltukları", "images/cat_chair.png"),
-                new Category(8, "Masaüstü PC", "Hazır sistemler ve PC toplama", "images/cat_pc.png"),
-                new Category(9, "PC Bileşenleri", "CPU, GPU, RAM, SSD, Kasa", "images/cat_parts.png")
-        );
-    }
-
-    private static List<ProductOption> demoOptionsFor(int productId) {
-        return switch (productId) {
-            case 1 -> {
-                ProductOption renk = new ProductOption(1, 1, "Renk");
-                renk.setValues(List.of(
-                        new ProductOptionValue(1, 1, "Beyaz - Gri"),
-                        new ProductOptionValue(2, 1, "Siyah - Gri"),
-                        new ProductOptionValue(3, 1, "Mavi - Beyaz"),
-                        new ProductOptionValue(4, 1, "Freestyle [Yan Tuşsuz]"),
-                        new ProductOptionValue(5, 1, "Freestyle [Yan Tuşlu]")
-                ));
-                ProductOption sw = new ProductOption(2, 1, "Switch");
-                sw.setValues(List.of(
-                        new ProductOptionValue(6, 2, "TTC Optical"),
-                        new ProductOptionValue(7, 2, "Omron Optical")
-                ));
-                yield List.of(renk, sw);
-            }
-            case 2 -> {
-                ProductOption boyut = new ProductOption(3, 2, "Boyut");
-                boyut.setValues(List.of(
-                        new ProductOptionValue(8, 3, "XL (490x420 mm)"),
-                        new ProductOptionValue(9, 3, "XXL (900x400 mm)")
-                ));
-                ProductOption renk = new ProductOption(4, 2, "Renk");
-                renk.setValues(List.of(
-                        new ProductOptionValue(10, 4, "Siyah"),
-                        new ProductOptionValue(11, 4, "Beyaz")
-                ));
-                yield List.of(boyut, renk);
-            }
-            case 3 -> {
-                ProductOption renk = new ProductOption(5, 3, "Renk");
-                renk.setValues(List.of(
-                        new ProductOptionValue(12, 5, "Karbon Siyah"),
-                        new ProductOptionValue(13, 5, "Ay Beyazı")
-                ));
-                yield List.of(renk);
-            }
-            case 5 -> {
-                ProductOption hz = new ProductOption(6, 5, "Yenileme Hızı");
-                hz.setValues(List.of(
-                        new ProductOptionValue(14, 6, "180 Hz IPS"),
-                        new ProductOptionValue(15, 6, "240 Hz IPS")
-                ));
-                yield List.of(hz);
-            }
-            case 19 -> {
-                ProductOption renk = new ProductOption(7, 19, "Renk");
-                renk.setValues(List.of(
-                        new ProductOptionValue(16, 7, "Mat Siyah"),
-                        new ProductOptionValue(17, 7, "Buz Beyazı")
-                ));
-                yield List.of(renk);
-            }
-            case 20 -> {
-                ProductOption kaplama = new ProductOption(8, 20, "Kaplama");
-                kaplama.setValues(List.of(
-                        new ProductOptionValue(18, 8, "Kumaş - Antrasit"),
-                        new ProductOptionValue(19, 8, "Suni Deri - Siyah")
-                ));
-                yield List.of(kaplama);
-            }
-            default -> List.of();
-        };
-    }
-
-    private static List<ProductVariant> demoVariantsFor(int productId) {
-        return switch (productId) {
-            case 1 -> List.of(
-                    variant(1, 1, "Beyaz - Gri / TTC Optical", 3699, 15, "images/mouse_w1_white.png", Map.of("Renk", "Beyaz - Gri", "Switch", "TTC Optical")),
-                    variant(2, 1, "Siyah - Gri / TTC Optical", 3699, 8, "images/mouse_w1_black.png", Map.of("Renk", "Siyah - Gri", "Switch", "TTC Optical")),
-                    variant(3, 1, "Mavi - Beyaz / TTC Optical", 3799, 12, "images/mouse_w1_blue.png", Map.of("Renk", "Mavi - Beyaz", "Switch", "TTC Optical")),
-                    variant(4, 1, "Freestyle [Yan Tuşsuz] / TTC Optical", 3899, 5, "images/mouse_w1_freestyle.png", Map.of("Renk", "Freestyle [Yan Tuşsuz]", "Switch", "TTC Optical")),
-                    variant(5, 1, "Freestyle [Yan Tuşlu] / TTC Optical", 3999, 0, "images/mouse_w1_freestyle.png", Map.of("Renk", "Freestyle [Yan Tuşlu]", "Switch", "TTC Optical")),
-                    variant(6, 1, "Freestyle [Yan Tuşsuz] / Omron Optical", 4099, 0, "images/mouse_w1_freestyle.png", Map.of("Renk", "Freestyle [Yan Tuşsuz]", "Switch", "Omron Optical"))
-            );
-            case 2 -> List.of(
-                    variant(7, 2, "XL (490x420 mm) / Siyah", 849, 20, "images/mousepad_black.png", Map.of("Boyut", "XL (490x420 mm)", "Renk", "Siyah")),
-                    variant(8, 2, "XL (490x420 mm) / Beyaz", 899, 6, "images/mousepad_white.png", Map.of("Boyut", "XL (490x420 mm)", "Renk", "Beyaz")),
-                    variant(9, 2, "XXL (900x400 mm) / Siyah", 1099, 14, "images/mousepad_black.png", Map.of("Boyut", "XXL (900x400 mm)", "Renk", "Siyah")),
-                    variant(10, 2, "XXL (900x400 mm) / Beyaz", 1149, 0, "images/mousepad_white.png", Map.of("Boyut", "XXL (900x400 mm)", "Renk", "Beyaz"))
-            );
-            case 3 -> List.of(
-                    variant(11, 3, "Karbon Siyah", 4499, 11, "images/keyboard_k65.png", Map.of("Renk", "Karbon Siyah")),
-                    variant(12, 3, "Ay Beyazı", 4699, 4, "images/keyboard_k65_white.png", Map.of("Renk", "Ay Beyazı"))
-            );
-            case 4 -> List.of(variant(13, 4, "Standart", 3299, 18, "images/headset_pulse.png", Map.of()));
-            case 5 -> List.of(
-                    variant(14, 5, "180 Hz IPS", 7999, 9, "images/monitor_27.png", Map.of("Yenileme Hızı", "180 Hz IPS")),
-                    variant(15, 5, "240 Hz IPS", 10499, 5, "images/monitor_27.png", Map.of("Yenileme Hızı", "240 Hz IPS"))
-            );
-            case 6 -> List.of(variant(16, 6, "Standart", 42999, 6, "images/pc_nova.png", Map.of()));
-            case 19 -> List.of(
-                    variant(29, 19, "Mat Siyah", 2199, 14, "images/gamepad_black.png", Map.of("Renk", "Mat Siyah")),
-                    variant(30, 19, "Buz Beyazı", 2299, 7, "images/gamepad_white.png", Map.of("Renk", "Buz Beyazı"))
-            );
-            case 20 -> List.of(
-                    variant(31, 20, "Kumaş - Antrasit", 8999, 8, "images/chair_anthracite.png", Map.of("Kaplama", "Kumaş - Antrasit")),
-                    variant(32, 20, "Suni Deri - Siyah", 9499, 5, "images/chair_black.png", Map.of("Kaplama", "Suni Deri - Siyah"))
-            );
-            default -> List.of();
-        };
-    }
-
-    private static Runnable resolveBannerAction(JFrame frame, Banner banner, Map<Integer, Product> catalog,
-                                                Consumer<Product> openDetail, Runnable openPcBuilder) {
+    private static Runnable resolveBannerAction(Banner banner, List<Category> categories, ProductDAO productDAO,
+                                                Consumer<Product> openDetail, Consumer<Category> openCategory,
+                                                Runnable openPcBuilder) {
         if (banner == null || banner.getTargetType() == null) {
             return null;
         }
@@ -684,70 +759,53 @@ public class Main {
             case Banner.TARGET_PC_BUILDER -> openPcBuilder;
             case Banner.TARGET_PRODUCT -> {
                 Integer targetId = banner.getTargetId();
-                Product prod = targetId != null ? catalog.get(targetId) : null;
-                yield prod != null ? () -> openDetail.accept(prod) : null;
+                yield targetId != null ? () -> {
+                    Product prod = productDAO.getProductById(targetId);
+                    if (prod != null) openDetail.accept(prod);
+                } : null;
             }
             case Banner.TARGET_CATEGORY -> {
                 Integer targetId = banner.getTargetId();
-                Category matched = demoCategories().stream()
+                Category matched = categories.stream()
                         .filter(c -> targetId != null && c.getId() == targetId)
                         .findFirst()
                         .orElse(null);
-                String catLabel = matched != null ? matched.getName() : ("Kategori #" + targetId);
-                yield () -> JOptionPane.showMessageDialog(frame, "Kategori sayfası (ProductDAO sonrası): " + catLabel);
+                yield matched != null ? () -> openCategory.accept(matched) : null;
             }
             default -> null;
         };
     }
 
-    /**
-     * CustomPCPanel için geçici veritabanı köprüsü:
-     * Taraf B ProductDAO'yu tamamladığında bu metot yerine doğrudan ProductDAO bağlanacaktır.
-     */
-    private static Map<String, List<ProductVariant>> loadPcPartsFromDb() {
-        Map<String, List<ProductVariant>> grouped = new LinkedHashMap<>();
-        String sql = "SELECT p.pc_part_type, p.id AS product_id, p.name AS product_name, "
-                   + "pv.id AS variant_id, pv.display_name, pv.price, pv.stock, "
-                   + "COALESCE(NULLIF(pv.image_path, ''), p.image_path) AS image_path, pv.is_active "
-                   + "FROM products p "
-                   + "JOIN product_variants pv ON pv.product_id = p.id "
-                   + "WHERE p.pc_part_type IS NOT NULL AND p.is_active = 1 AND pv.is_active = 1 "
-                   + "ORDER BY pv.price ASC, p.id ASC";
-        try {
-            Connection conn = DatabaseConnection.getInstance().getConnection();
-            try (PreparedStatement ps = conn.prepareStatement(sql);
-                 ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    String partType = rs.getString("pc_part_type");
-                    ProductVariant v = new ProductVariant();
-                    v.setId(rs.getInt("variant_id"));
-                    v.setProductId(rs.getInt("product_id"));
-                    v.setProductName(rs.getString("product_name"));
-                    v.setDisplayName(rs.getString("display_name"));
-                    v.setPrice(rs.getDouble("price"));
-                    v.setStock(rs.getInt("stock"));
-                    v.setImagePath(rs.getString("image_path"));
-                    v.setActive(rs.getInt("is_active") == 1);
-                    grouped.computeIfAbsent(partType, k -> new ArrayList<>()).add(v);
-                }
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException("PC bileşenleri veritabanından yüklenemedi.", e);
-        }
-        return grouped;
+    private static List<Category> loadOrderedCategories(CategoryDAO categoryDAO) {
+        List<Category> cats = new ArrayList<>(categoryDAO.getAllCategories());
+        cats.sort(Comparator.comparingInt(Category::getId));
+        return cats;
     }
 
-    private static ProductVariant variant(int id, int prodId, String name, double price, int stock,
-                                          String img, Map<String, String> opts) {
-        ProductVariant v = new ProductVariant();
-        v.setId(id);
-        v.setProductId(prodId);
-        v.setDisplayName(name);
-        v.setPrice(price);
-        v.setStock(stock);
-        v.setImagePath(img);
-        v.setActive(true);
-        v.setOptions(new LinkedHashMap<>(opts));
-        return v;
+    private static List<String> loadActiveBrands(ProductDAO productDAO) {
+        Set<String> brands = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (Product p : productDAO.getAllProducts(true)) {
+            if (p.getBrand() != null && !p.getBrand().isBlank()) {
+                brands.add(p.getBrand().trim());
+            }
+        }
+        return new ArrayList<>(brands);
+    }
+
+    private static Map<String, List<ProductVariant>> loadPcPartsViaProductDAO(ProductDAO productDAO) {
+        Map<String, List<ProductVariant>> grouped = new LinkedHashMap<>();
+        for (String partType : CustomPCBuilder.REQUIRED_PARTS) {
+            List<ProductVariant> variants = productDAO.getActiveVariantsByPartType(partType);
+            for (ProductVariant v : variants) {
+                if (v.getImagePath() == null || v.getImagePath().isBlank()) {
+                    Product parent = productDAO.getProductById(v.getProductId());
+                    if (parent != null) {
+                        v.setImagePath(parent.getImagePath());
+                    }
+                }
+            }
+            grouped.put(partType, variants);
+        }
+        return grouped;
     }
 }

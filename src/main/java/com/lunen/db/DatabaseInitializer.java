@@ -24,10 +24,11 @@ public class DatabaseInitializer {
     public static void initialize() {
         Connection conn = DatabaseConnection.getInstance().getConnection();
         try {
-            // 1. 17 tabloluk şemayı oluştur (varsa dokunmaz)
+            // 1. 17 tabloluk şemayı oluştur ve eski yerel veritabanlarını kayıpsız yeni sütunlara yükselt
             executeSqlScript(conn, "/db/schema.sql");
+            migrateLegacySchemaIfNeeded(conn);
 
-            // 2. Varsayılan rolleri, ardından Admin ve Müşteri hesaplarını ekle
+            // 2. Varsayılan rolleri, ardından Admin, Müşteri ve Personel hesaplarını ekle
             seedDefaultRoles(conn);
             seedDefaultUsers(conn);
 
@@ -36,9 +37,12 @@ public class DatabaseInitializer {
                 executeSqlScript(conn, "/db/seed.sql");
             }
 
-            // 4. Mevcut veritabanlarında banners tablosu henüz boşsa başlangıç banner'larını yükle
+            // 4. Mevcut veritabanlarında banners veya örnek sipariş eksikse tamamla
             if (isTableEmpty(conn, "banners")) {
                 seedDefaultBanners(conn);
+            }
+            if (isTableEmpty(conn, "orders")) {
+                seedDefaultDemoOrder(conn);
             }
 
         } catch (Exception e) {
@@ -70,6 +74,95 @@ public class DatabaseInitializer {
                 if (!sql.isEmpty()) {
                     stmt.execute(sql);
                 }
+            }
+        }
+    }
+
+    private static boolean hasColumn(Connection conn, String tableName, String columnName) throws SQLException {
+        String sql = "PRAGMA table_info(" + tableName + ")";
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                if (columnName.equalsIgnoreCase(rs.getString("name"))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Önceki şema sürümünden kalan yerel lunen.db dosyalarındaki sütun farklılıklarını
+     * (subtotal -> subtotal_amount, payment_reference -> payment_ref, changed_by -> changed_by_user_id,
+     * notifications.type ve nullable user_id) veri kaybı olmadan otomatik hizalar.
+     */
+    private static void migrateLegacySchemaIfNeeded(Connection conn) throws SQLException {
+        try (Statement stmt = conn.createStatement()) {
+            if (hasColumn(conn, "orders", "subtotal") && !hasColumn(conn, "orders", "subtotal_amount")) {
+                stmt.execute("ALTER TABLE orders RENAME COLUMN subtotal TO subtotal_amount");
+            }
+            if (hasColumn(conn, "orders", "payment_reference") && !hasColumn(conn, "orders", "payment_ref")) {
+                stmt.execute("ALTER TABLE orders RENAME COLUMN payment_reference TO payment_ref");
+            }
+            if (hasColumn(conn, "order_status_history", "changed_by")
+                    && !hasColumn(conn, "order_status_history", "changed_by_user_id")) {
+                stmt.execute("ALTER TABLE order_status_history RENAME COLUMN changed_by TO changed_by_user_id");
+            }
+            if (!hasColumn(conn, "notifications", "type")) {
+                stmt.execute("ALTER TABLE notifications RENAME TO notifications_legacy_tmp");
+                stmt.execute(
+                        "CREATE TABLE notifications ("
+                                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                                + "order_id INTEGER NOT NULL, "
+                                + "user_id INTEGER, "
+                                + "type TEXT NOT NULL DEFAULT 'CUSTOMER' CHECK (type IN ('CUSTOMER', 'STOCK_ALERT')), "
+                                + "message TEXT NOT NULL, "
+                                + "is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)), "
+                                + "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                                + "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE, "
+                                + "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)"
+                );
+                stmt.execute(
+                        "INSERT INTO notifications (id, order_id, user_id, type, message, is_read, created_at) "
+                                + "SELECT id, order_id, user_id, 'CUSTOMER', message, COALESCE(is_read, 0), created_at "
+                                + "FROM notifications_legacy_tmp WHERE order_id IS NOT NULL"
+                );
+                stmt.execute("DROP TABLE notifications_legacy_tmp");
+            }
+        }
+    }
+
+    private static void seedDefaultDemoOrder(Connection conn) throws SQLException {
+        try (Statement stmt = conn.createStatement()) {
+            stmt.execute(
+                    "INSERT OR IGNORE INTO orders "
+                            + "(id, user_id, subtotal_amount, shipping_fee, total_amount, shipping_address_title, "
+                            + "shipping_address, order_note, payment_method, payment_ref, status, created_at) "
+                            + "VALUES (1, (SELECT id FROM users WHERE email = 'musteri@lunen.com'), "
+                            + "4548.00, 0.00, 4548.00, 'Ev Adresim', "
+                            + "'Karakaş Mah. İstasyon Cad. No:12 Daire:4, Merkez / Kırklareli', "
+                            + "'Gelmeden önce arayabilirsiniz.', 'KART', 'KART-DEMO2026', 'DELIVERED', '2026-12-02 14:20:00')"
+            );
+            stmt.execute(
+                    "INSERT OR IGNORE INTO order_items "
+                            + "(id, order_id, variant_id, product_name, variant_name, quantity, unit_price, bundle_name) VALUES "
+                            + "(1, 1, 1, 'Wraith W1 Wireless Mouse', 'Beyaz - Gri / TTC Optical', 1, 3699.00, NULL), "
+                            + "(2, 1, 7, 'Lunen Aim Pro Mousepad', 'XL (490x420 mm) / Siyah', 1, 849.00, NULL)"
+            );
+            stmt.execute(
+                    "INSERT OR IGNORE INTO order_status_history "
+                            + "(id, order_id, old_status, new_status, changed_by_user_id, changed_at) VALUES "
+                            + "(1, 1, NULL, 'CREATED', (SELECT id FROM users WHERE email = 'musteri@lunen.com'), '2026-12-02 14:20:00'), "
+                            + "(2, 1, 'CREATED', 'APPROVED', (SELECT id FROM users WHERE email = 'admin@lunen.com'), '2026-12-02 14:45:00'), "
+                            + "(3, 1, 'APPROVED', 'SHIPPED', (SELECT id FROM users WHERE email = 'admin@lunen.com'), '2026-12-03 10:15:00'), "
+                            + "(4, 1, 'SHIPPED', 'DELIVERED', (SELECT id FROM users WHERE email = 'admin@lunen.com'), '2026-12-04 16:30:00')"
+            );
+            if (isTableEmpty(conn, "notifications")) {
+                stmt.execute(
+                        "INSERT INTO notifications (order_id, user_id, type, message, created_at) VALUES "
+                                + "(1, (SELECT id FROM users WHERE email = 'musteri@lunen.com'), 'CUSTOMER', "
+                                + "'#1 numaralı siparişiniz teslim edildi. İyi günlerde kullanın!', '2026-12-04 16:30:00')"
+                );
             }
         }
     }

@@ -46,7 +46,15 @@ public class LunenProductCard extends LunenComponents.RoundedPanel {
         JPanel topOverlay = new JPanel(new BorderLayout());
         topOverlay.setOpaque(false);
 
-        if (lowStockCount != null && lowStockCount > 0 && lowStockCount < 10) {
+        if (lowStockCount != null && lowStockCount == 0) {
+            JLabel soldOutPill = new JLabel("Tükendi");
+            soldOutPill.setFont(LunenTheme.FONT_SMALL_BOLD);
+            soldOutPill.setForeground(java.awt.Color.WHITE);
+            soldOutPill.setBackground(LunenTheme.PRIMARY);
+            soldOutPill.setOpaque(true);
+            soldOutPill.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+            topOverlay.add(soldOutPill, BorderLayout.WEST);
+        } else if (lowStockCount != null && lowStockCount > 0 && lowStockCount < 10) {
             JLabel stockPill = new JLabel("Son " + lowStockCount);
             stockPill.setFont(LunenTheme.FONT_SMALL_BOLD);
             stockPill.setForeground(LunenTheme.DANGER);

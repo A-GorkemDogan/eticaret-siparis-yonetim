@@ -3,6 +3,7 @@ package com.lunen.ui.theme;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -111,10 +112,16 @@ public class LunenFooter extends JPanel {
 
     private JPanel buildBrandColumn() {
         JPanel col = createColumnBox();
-        JLabel logo = new JLabel("LUNEN", LunenIcons.logo(20, LunenTheme.PRIMARY), JLabel.LEFT);
-        logo.setFont(LunenTheme.FONT_BRAND);
-        logo.setForeground(LunenTheme.PRIMARY);
-        logo.setIconTextGap(8);
+        Icon brandIcon = LunenIcons.brandLogo(28);
+        JLabel logo;
+        if (brandIcon != null) {
+            logo = new JLabel(brandIcon, JLabel.LEFT);
+        } else {
+            logo = new JLabel("LUNEN", LunenIcons.logo(20, LunenTheme.PRIMARY), JLabel.LEFT);
+            logo.setFont(LunenTheme.FONT_BRAND);
+            logo.setForeground(LunenTheme.PRIMARY);
+            logo.setIconTextGap(8);
+        }
         logo.setAlignmentX(LEFT_ALIGNMENT);
 
         JLabel desc = new JLabel("<html><body style='width:220px'>Rekabetçi oyuncu ekipmanları, dinamik ürün varyantları ve 6 bileşenli özel PC toplama deneyimi.</body></html>");

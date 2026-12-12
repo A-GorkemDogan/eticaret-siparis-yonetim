@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS product_options (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id INTEGER NOT NULL,
     option_name TEXT NOT NULL,
+    UNIQUE (product_id, option_name),
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
 
@@ -88,6 +89,7 @@ CREATE TABLE IF NOT EXISTS product_option_values (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     option_id INTEGER NOT NULL,
     value_name TEXT NOT NULL,
+    UNIQUE (option_id, value_name),
     FOREIGN KEY (option_id) REFERENCES product_options(id) ON DELETE CASCADE
 );
 
@@ -150,15 +152,15 @@ CREATE TABLE IF NOT EXISTS cart_items (
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
-    status TEXT NOT NULL DEFAULT 'CREATED' CHECK (status IN ('CREATED', 'APPROVED', 'PREPARING', 'SHIPPED', 'DELIVERED', 'CANCELLED')),
-    subtotal REAL NOT NULL CHECK (subtotal >= 0),
+    subtotal_amount REAL NOT NULL CHECK (subtotal_amount >= 0),
     shipping_fee REAL NOT NULL DEFAULT 0 CHECK (shipping_fee >= 0),
     total_amount REAL NOT NULL CHECK (total_amount >= 0),
-    payment_method TEXT NOT NULL,
-    payment_reference TEXT,
     shipping_address_title TEXT,
     shipping_address TEXT NOT NULL,
     order_note TEXT,
+    payment_method TEXT NOT NULL CHECK (payment_method IN ('KART', 'IBAN')),
+    payment_ref TEXT,
+    status TEXT NOT NULL DEFAULT 'CREATED' CHECK (status IN ('CREATED', 'APPROVED', 'PREPARING', 'SHIPPED', 'DELIVERED', 'CANCELLED')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT
 );
@@ -183,20 +185,21 @@ CREATE TABLE IF NOT EXISTS order_status_history (
     order_id INTEGER NOT NULL,
     old_status TEXT,
     new_status TEXT NOT NULL,
-    changed_by INTEGER,
+    changed_by_user_id INTEGER,
     changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
-    FOREIGN KEY (changed_by) REFERENCES users(id) ON DELETE SET NULL
+    FOREIGN KEY (changed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
--- 17. BİLDİRİMLER (Observer Çıktısı)
+-- 17. BİLDİRİMLER (Müşteri Bildirimleri & Kritik Stok Uyarıları — Observer Çıktısı)
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    order_id INTEGER,
+    order_id INTEGER NOT NULL,
+    user_id INTEGER,
+    type TEXT NOT NULL DEFAULT 'CUSTOMER' CHECK (type IN ('CUSTOMER', 'STOCK_ALERT')),
     message TEXT NOT NULL,
     is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
