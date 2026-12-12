@@ -25,7 +25,9 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
-import java.awt.Image;
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.File;
 import java.awt.Insets;
 import java.awt.LayoutManager;
 import java.awt.Rectangle;
@@ -256,23 +258,52 @@ public final class LunenComponents {
         return box;
     }
 
-    public static void setScaledImage(JLabel target, String resourcePath, String fallbackTitle, int width, int height) {
-        if (resourcePath != null && !resourcePath.isBlank()) {
-            String normalized = resourcePath.startsWith("/") ? resourcePath : "/" + resourcePath;
-            URL url = LunenComponents.class.getResource(normalized);
-            if (url != null) {
-                ImageIcon raw = new ImageIcon(url);
-                if (raw.getIconWidth() > 0 && raw.getIconHeight() > 0) {
-                    double scale = Math.min((double) (width - 12) / raw.getIconWidth(),
-                            (double) (height - 12) / raw.getIconHeight());
-                    int sw = Math.max(1, (int) Math.round(raw.getIconWidth() * scale));
-                    int sh = Math.max(1, (int) Math.round(raw.getIconHeight() * scale));
-                    Image scaled = raw.getImage().getScaledInstance(sw, sh, Image.SCALE_SMOOTH);
-                    target.setIcon(new ImageIcon(scaled));
-                    target.setText("");
-                    return;
-                }
+    public static BufferedImage loadImage(String resourcePath) {
+        if (resourcePath == null || resourcePath.isBlank()) {
+            return null;
+        }
+        String clean = resourcePath.trim().replace('\\', '/');
+        String noLeadingSlash = clean.startsWith("/") ? clean.substring(1) : clean;
+        try {
+            File directFile = new File(clean);
+            if (directFile.isFile()) {
+                BufferedImage img = ImageIO.read(directFile);
+                if (img != null) return img;
             }
+            File devResource = new File("src/main/resources/" + noLeadingSlash);
+            if (devResource.isFile()) {
+                BufferedImage img = ImageIO.read(devResource);
+                if (img != null) return img;
+            }
+            URL url = LunenComponents.class.getResource("/" + noLeadingSlash);
+            if (url != null) {
+                return ImageIO.read(url);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    public static void setScaledImage(JLabel target, String resourcePath, String fallbackTitle, int width, int height) {
+        BufferedImage raw = loadImage(resourcePath);
+        if (raw != null && raw.getWidth() > 0 && raw.getHeight() > 0) {
+            int maxW = Math.max(1, width - 12);
+            int maxH = Math.max(1, height - 12);
+            double scale = Math.min((double) maxW / raw.getWidth(), (double) maxH / raw.getHeight());
+            int sw = Math.max(1, (int) Math.round(raw.getWidth() * scale));
+            int sh = Math.max(1, (int) Math.round(raw.getHeight() * scale));
+
+            BufferedImage scaled = new BufferedImage(sw, sh, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g2 = scaled.createGraphics();
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.drawImage(raw, 0, 0, sw, sh, null);
+            g2.dispose();
+
+            target.setIcon(new ImageIcon(scaled));
+            target.setText("");
+            return;
         }
         target.setIcon(null);
         String label = (fallbackTitle != null && !fallbackTitle.isBlank()) ? fallbackTitle : "LUNEN";

@@ -5,7 +5,7 @@ import com.lunen.model.User;
 import com.lunen.security.Permission;
 import com.lunen.security.SessionManager;
 import com.lunen.ui.theme.LunenComponents;
-import com.lunen.ui.theme.LunenFooter;
+import com.lunen.ui.theme.LunenIcons;
 import com.lunen.ui.theme.LunenTheme;
 import com.lunen.ui.theme.ResponsiveWrapPanel;
 
@@ -15,8 +15,9 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.Scrollable;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -26,31 +27,40 @@ import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Insets;
+import java.awt.Rectangle;
+import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Tüm personel rolleri (EDITOR, PRODUCT_MANAGER, ORDER_OPERATOR, ADMIN) için tek pencere içinde çalışan
- * dinamik yetki tabanlı yönetim kabuğu.
- * Yalnızca oturumdaki kullanıcının sahip olduğu Permission sekmeleri görünür.
- * Taraf B kendi ürün, sipariş, kategori ve kullanıcı panellerini registerModulePanel(...) ile tek satırda takabilir.
+ * Tüm yetkili personel rolleri (ADMIN, EDITOR, PRODUCT_MANAGER, ORDER_OPERATOR) için
+ * mağaza vitrininden tamamen ayrılmış, tam ekran tek pencere (SPA) yönetim uygulaması kabuğu.
+ * Üstte yalnızca {@link LunenAdminHeader} yer alır; mağaza üst çubuğu, tekrar eden alt sekme barı
+ * veya mağaza footer'ı bu kabukta bulunmaz.
  */
 public class AdminShellPanel extends JPanel {
 
-    private final LunenComponents.ResponsivePageContainer page;
-    private final LunenFooter footer = new LunenFooter();
+    public static final String TAB_OVERVIEW = "OVERVIEW";
+    private static final int MAX_WORKSPACE_WIDTH = 1440;
 
-    private final JLabel roleBadgeLabel;
-    private final JLabel staffIdentityLabel;
-    private final ResponsiveWrapPanel tabBar;
-    private final CardLayout tabCards;
+    private final LunenAdminHeader adminHeader;
+    private final ViewportWorkspaceContainer workspaceContainer;
+    private final ActiveOnlyCardLayout tabCards;
     private final JPanel tabHost;
 
     private final BannerManagementPanel bannerManagementPanel;
     private final Map<Permission, JComponent> registeredModules = new EnumMap<>(Permission.class);
     private final Map<Permission, Runnable> moduleRefreshHooks = new EnumMap<>(Permission.class);
-    private final Map<Permission, JButton> activeTabButtons = new LinkedHashMap<>();
+    private final Set<String> activeTabKeys = new LinkedHashSet<>();
+
+    private JComponent customOverviewPanel;
+    private Runnable overviewRefreshHook;
+
+    private Integer lastSessionUserId;
+    private String currentTabKey;
 
     private Runnable onBackToStore;
     private Runnable onLogout;
@@ -62,88 +72,35 @@ public class AdminShellPanel extends JPanel {
         this.bannerManagementPanel = new BannerManagementPanel(bannerDAO);
         registerModulePanel(Permission.MANAGE_BANNERS, bannerManagementPanel, bannerManagementPanel::refreshData);
 
-        page = new LunenComponents.ResponsivePageContainer(1280);
-
-        // 1. Üst Yönetim Başlığı (Mağazaya Dön + Rol Rozeti + Çıkış Yap)
-        JPanel topHeader = new JPanel(new BorderLayout(12, 8));
-        topHeader.setOpaque(false);
-
-        JButton backBtn = LunenComponents.createBackButton("Mağazaya Dön");
-        backBtn.addActionListener(e -> {
-            if (onBackToStore != null) onBackToStore.run();
+        // 1. Özel Tam Ekran Yönetim Üst Çubuğu (LunenAdminHeader)
+        this.adminHeader = new LunenAdminHeader();
+        this.adminHeader.setOnBrandClick(() -> selectTabByKey(TAB_OVERVIEW));
+        this.adminHeader.setOnTabSelected(this::selectTabByKey);
+        this.adminHeader.setOnViewStoreClick(() -> {
+            if (onBackToStore != null) {
+                onBackToStore.run();
+            }
         });
-        JPanel backWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        backWrap.setOpaque(false);
-        backWrap.add(backBtn);
-
-        JPanel titleCol = new JPanel(new BorderLayout(0, 4));
-        titleCol.setOpaque(false);
-
-        JPanel titleLine = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        titleLine.setOpaque(false);
-
-        JLabel titleLbl = new JLabel("LUNEN Yönetim Paneli");
-        titleLbl.setFont(LunenTheme.FONT_H1);
-        titleLbl.setForeground(LunenTheme.TEXT_PRIMARY);
-
-        roleBadgeLabel = new JLabel("Personel");
-        roleBadgeLabel.setFont(LunenTheme.FONT_SMALL_BOLD);
-        roleBadgeLabel.setForeground(LunenTheme.ACCENT);
-        roleBadgeLabel.setBackground(new Color(0xF3, 0xF0, 0xFF));
-        roleBadgeLabel.setOpaque(true);
-        roleBadgeLabel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(0xDD, 0xD6, 0xFE)),
-                BorderFactory.createEmptyBorder(4, 10, 4, 10)
-        ));
-
-        titleLine.add(titleLbl);
-        titleLine.add(Box.createHorizontalStrut(10));
-        titleLine.add(roleBadgeLabel);
-
-        staffIdentityLabel = new JLabel(" ");
-        staffIdentityLabel.setFont(LunenTheme.FONT_SMALL);
-        staffIdentityLabel.setForeground(LunenTheme.TEXT_SECONDARY);
-
-        titleCol.add(titleLine, BorderLayout.NORTH);
-        titleCol.add(staffIdentityLabel, BorderLayout.SOUTH);
-
-        JButton logoutBtn = LunenComponents.createSecondaryButton("Çıkış Yap");
-        logoutBtn.addActionListener(e -> {
-            int res = JOptionPane.showConfirmDialog(
-                    this,
-                    "Personel oturumunuzu kapatıp misafir görünümüne dönmek istiyor musunuz?",
-                    "Çıkış Yap",
-                    JOptionPane.YES_NO_OPTION
-            );
-            if (res == JOptionPane.YES_OPTION && onLogout != null) {
+        this.adminHeader.setOnLogoutConfirmed(() -> {
+            if (onLogout != null) {
                 onLogout.run();
             }
         });
-        JPanel logoutWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
-        logoutWrap.setOpaque(false);
-        logoutWrap.add(logoutBtn);
 
-        topHeader.add(backWrap, BorderLayout.NORTH);
-        topHeader.add(titleCol, BorderLayout.CENTER);
-        topHeader.add(logoutWrap, BorderLayout.EAST);
-        page.addSection(topHeader, 16);
+        // 2. Aktif Sekme Çalışma Alanı (Geniş ekranda tam yükseklik doldurur, dar ekranda dikey kayar)
+        this.tabCards = new ActiveOnlyCardLayout();
+        this.tabHost = new JPanel(tabCards);
+        this.tabHost.setOpaque(false);
 
-        // 2. Dinamik Yetki Sekme Çubuğu
-        tabBar = new ResponsiveWrapPanel(FlowLayout.LEFT, 10, 8);
-        page.addSection(tabBar, 18);
+        this.workspaceContainer = new ViewportWorkspaceContainer(tabHost, MAX_WORKSPACE_WIDTH);
+        JScrollPane workspaceScroll = LunenComponents.createCleanScrollPane(workspaceContainer);
 
-        // 3. Aktif Sekme İçerik Alanı
-        tabCards = new ActiveOnlyCardLayout();
-        tabHost = new JPanel(tabCards);
-        tabHost.setOpaque(false);
-        page.addSection(tabHost, 28);
-
-        page.setFooter(footer);
-        add(LunenComponents.createCleanScrollPane(page), BorderLayout.CENTER);
+        add(adminHeader, BorderLayout.NORTH);
+        add(workspaceScroll, BorderLayout.CENTER);
     }
 
     /**
-     * Taraf A veya Taraf B yönetim modüllerini belirli bir Permission yetkisine bağlar.
+     * Yönetim modüllerini belirli bir Permission yetkisine bağlar.
      */
     public void registerModulePanel(Permission permission, JComponent panel, Runnable onTabOpened) {
         if (permission == null || panel == null) return;
@@ -156,99 +113,237 @@ public class AdminShellPanel extends JPanel {
     }
 
     /**
-     * Aktif personel oturumunun yetkilerine göre sekmeleri dinamik olarak yeniden oluşturur.
+     * Aşama 3'te eklenecek canlı Genel Bakış (Dashboard) panelini bağlamak için kanca.
+     */
+    public void registerOverviewPanel(JComponent panel, Runnable onTabOpened) {
+        this.customOverviewPanel = panel;
+        this.overviewRefreshHook = onTabOpened;
+    }
+
+    /**
+     * Aktif personel oturumunun yetkilerine göre üst menü sekmelerini ve içerik kartlarını oluşturur.
      */
     public void refreshForCurrentUser() {
         SessionManager sm = SessionManager.getInstance();
         User user = sm.getCurrentUser();
 
-        tabBar.removeAll();
         tabHost.removeAll();
-        activeTabButtons.clear();
+        activeTabKeys.clear();
+        adminHeader.setStaffUser(user);
 
         if (user == null || !user.canAccessAdminPanel()) {
-            roleBadgeLabel.setText("Yetkisiz");
-            staffIdentityLabel.setText("Yönetim ekranına yalnızca yetkili personel erişebilir.");
-            tabHost.add(buildInfoCard("Erişim Engellendi",
-                    "Bu alanı görüntülemek için personel hesabı ile giriş yapmanız gerekiyor."), "EMPTY");
+            lastSessionUserId = null;
+            currentTabKey = null;
+            adminHeader.setTabs(List.of());
+            tabHost.add(buildAccessDeniedCard(), "EMPTY");
             tabCards.show(tabHost, "EMPTY");
             revalidateAndRepaint();
             return;
         }
 
-        roleBadgeLabel.setText(user.getRoleDisplayName());
-        staffIdentityLabel.setText(user.getFullName() + " · " + user.getEmail());
+        boolean isSameSession = (lastSessionUserId != null && lastSessionUserId == user.getId());
+        lastSessionUserId = user.getId();
 
-        Permission firstPermission = null;
+        List<LunenAdminHeader.NavTabItem> navItems = new ArrayList<>();
+        List<LunenAdminHeader.NavTabItem> quickModuleItems = new ArrayList<>();
 
-        firstPermission = maybeAddModule(user, Permission.MANAGE_BANNERS, "Duyuru & Bannerlar",
-                "Ana sayfa kampanya ve duyuru banner'larını yönetin.", firstPermission);
-        firstPermission = maybeAddModule(user, Permission.MANAGE_PRODUCTS, "Ürün & Stok Yönetimi",
-                "Taraf B entegrasyon noktası: ProductDAO ve ürün/varyant/stok CRUD ekranı registerModulePanel(Permission.MANAGE_PRODUCTS, ...) ile bağlanacaktır.",
-                firstPermission);
-        firstPermission = maybeAddModule(user, Permission.MANAGE_ORDERS, "Sipariş Yönetimi",
-                "Taraf B entegrasyon noktası: OrderDAO, State Pattern durum geçişleri ve Observer bildirim yönetimi bu sekmeye bağlanacaktır.",
-                firstPermission);
-        firstPermission = maybeAddModule(user, Permission.MANAGE_CATEGORIES, "Kategori Yönetimi",
-                "Taraf B entegrasyon noktası: CategoryDAO kategori ekleme, düzenleme ve silme ekranı (sadece Admin) bu sekmeye bağlanacaktır.",
-                firstPermission);
-        firstPermission = maybeAddModule(user, Permission.MANAGE_USERS, "Kullanıcı & Rol Yönetimi",
-                "Taraf B entegrasyon noktası: Personel/müşteri listeleme ve rol yönetimi ekranı (sadece Admin) bu sekmeye bağlanacaktır.",
-                firstPermission);
+        // 1. Genel Bakış (Tüm personel rollerine açık)
+        navItems.add(new LunenAdminHeader.NavTabItem(TAB_OVERVIEW, "Genel Bakış"));
+        activeTabKeys.add(TAB_OVERVIEW);
 
-        if (firstPermission != null) {
-            selectTab(firstPermission);
-        } else {
-            revalidateAndRepaint();
-        }
+        // 2. Permission Bazlı Yönetim Sekmeleri
+        maybeRegisterAuthorizedTab(
+                user, Permission.MANAGE_BANNERS, "Duyuru & Bannerlar",
+                "Mağaza vitrini kampanya ve duyuru banner yönetimi modülü.",
+                navItems, quickModuleItems
+        );
+        maybeRegisterAuthorizedTab(
+                user, Permission.MANAGE_PRODUCTS, "Ürün & Stok",
+                "Ürün kataloğu, dinamik seçenek grupları, varyant fiyatlandırma ve stok yönetimi modülü.",
+                navItems, quickModuleItems
+        );
+        maybeRegisterAuthorizedTab(
+                user, Permission.MANAGE_ORDERS, "Siparişler",
+                "Sipariş operasyonları, State Pattern durum geçişleri ve Observer kritik stok uyarıları modülü.",
+                navItems, quickModuleItems
+        );
+        maybeRegisterAuthorizedTab(
+                user, Permission.MANAGE_CATEGORIES, "Kategoriler",
+                "Mağaza ürün kategorileri oluşturma, düzenleme ve veri bütünlüğü korumalı silme modülü.",
+                navItems, quickModuleItems
+        );
+        maybeRegisterAuthorizedTab(
+                user, Permission.MANAGE_USERS, "Kullanıcı & Roller",
+                "Aşama 3 entegrasyon noktası: Müşteri ve personel hesaplarını listeleme, yeni personel oluşturma ve rol/yetki atama ekranı bu sekmede yer alacaktır.",
+                navItems, quickModuleItems
+        );
+
+        JComponent overviewComp = customOverviewPanel != null
+                ? customOverviewPanel
+                : buildOverviewPlaceholder(user, quickModuleItems);
+        tabHost.add(overviewComp, TAB_OVERVIEW);
+
+        adminHeader.setTabs(navItems);
+
+        String targetKey = (isSameSession && currentTabKey != null && activeTabKeys.contains(currentTabKey))
+                ? currentTabKey
+                : TAB_OVERVIEW;
+        selectTabByKey(targetKey);
     }
 
-    private Permission maybeAddModule(User user, Permission permission, String tabTitle,
-                                      String placeholderDescription, Permission currentFirst) {
+    private void maybeRegisterAuthorizedTab(User user, Permission permission, String tabTitle,
+                                            String placeholderDesc,
+                                            List<LunenAdminHeader.NavTabItem> navItems,
+                                            List<LunenAdminHeader.NavTabItem> quickModuleItems) {
         if (!user.hasPermission(permission)) {
-            return currentFirst;
+            return;
         }
-
-        JButton tabBtn = new JButton(tabTitle);
-        tabBtn.setFont(LunenTheme.FONT_BODY_BOLD);
-        tabBtn.setFocusPainted(false);
-        tabBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        tabBtn.addActionListener(e -> selectTab(permission));
-        activeTabButtons.put(permission, tabBtn);
-        tabBar.add(tabBtn);
+        String key = permission.name();
+        LunenAdminHeader.NavTabItem item = new LunenAdminHeader.NavTabItem(key, tabTitle);
+        navItems.add(item);
+        quickModuleItems.add(item);
+        activeTabKeys.add(key);
 
         JComponent module = registeredModules.get(permission);
         if (module == null) {
-            module = buildModuleBridgePlaceholder(tabTitle, permission, placeholderDescription);
+            module = buildModulePlaceholderCard(tabTitle, permission, placeholderDesc);
         }
-        tabHost.add(module, permission.name());
-
-        return currentFirst != null ? currentFirst : permission;
+        tabHost.add(module, key);
     }
 
     public void selectTab(Permission permission) {
-        if (!activeTabButtons.containsKey(permission)) return;
+        if (permission != null) {
+            selectTabByKey(permission.name());
+        }
+    }
 
-        tabCards.show(tabHost, permission.name());
-        for (Map.Entry<Permission, JButton> entry : activeTabButtons.entrySet()) {
-            boolean active = entry.getKey() == permission;
-            JButton btn = entry.getValue();
-            btn.setBackground(active ? LunenTheme.PRIMARY : LunenTheme.BG_CARD);
-            btn.setForeground(active ? Color.WHITE : LunenTheme.TEXT_PRIMARY);
-            btn.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(active ? LunenTheme.PRIMARY : LunenTheme.BORDER_STRONG, 1, true),
-                    BorderFactory.createEmptyBorder(8, 16, 8, 16)
-            ));
+    public void selectTabByKey(String tabKey) {
+        if (tabKey == null || !activeTabKeys.contains(tabKey)) {
+            return;
+        }
+        this.currentTabKey = tabKey;
+        adminHeader.setActiveTab(tabKey);
+        tabCards.show(tabHost, tabKey);
+
+        if (TAB_OVERVIEW.equals(tabKey)) {
+            if (overviewRefreshHook != null) {
+                overviewRefreshHook.run();
+            }
+        } else {
+            try {
+                Permission perm = Permission.valueOf(tabKey);
+                Runnable hook = moduleRefreshHooks.get(perm);
+                if (hook != null) {
+                    hook.run();
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
         }
 
-        Runnable refreshHook = moduleRefreshHooks.get(permission);
-        if (refreshHook != null) {
-            refreshHook.run();
-        }
         revalidateAndRepaint();
     }
 
-    private JPanel buildModuleBridgePlaceholder(String title, Permission permission, String description) {
+    private JPanel buildOverviewPlaceholder(User user, List<LunenAdminHeader.NavTabItem> quickModules) {
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setOpaque(false);
+
+        JPanel stack = new JPanel();
+        stack.setOpaque(false);
+        stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
+
+        // Karşılama & Aşama 3 Bilgilendirme Kartı
+        JPanel heroCard = LunenComponents.createCardPanel(new BorderLayout(0, 14), 28);
+        heroCard.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JPanel textCol = new JPanel();
+        textCol.setOpaque(false);
+        textCol.setLayout(new BoxLayout(textCol, BoxLayout.Y_AXIS));
+
+        JLabel pill = new JLabel("YÖNETİM UYGULAMASI · GENEL BAKIŞ");
+        pill.setFont(LunenTheme.FONT_SMALL_BOLD);
+        pill.setForeground(LunenTheme.ACCENT);
+        pill.setBackground(new Color(0xF3, 0xF0, 0xFF));
+        pill.setOpaque(true);
+        pill.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(0xDD, 0xD6, 0xFE)),
+                BorderFactory.createEmptyBorder(4, 10, 4, 10)
+        ));
+        pill.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        String fullName = (user.getFullName() != null && !user.getFullName().isBlank())
+                ? user.getFullName()
+                : "Personel";
+        JLabel welcomeTitle = new JLabel("Hoş geldiniz, " + fullName);
+        welcomeTitle.setFont(LunenTheme.FONT_H1);
+        welcomeTitle.setForeground(LunenTheme.TEXT_PRIMARY);
+        welcomeTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel subtitle = new JLabel(
+                "<html><body style='width:680px'>Aktif rolünüz: <b>" + user.getRoleDisplayName()
+                        + "</b>. Canlı satış metrikleri, sipariş özetleri ve kritik stok göstergelerini içeren "
+                        + "Genel Bakış panosu <b>Aşama 3</b> kapsamında bu alanda yer alacaktır. "
+                        + "Yetkili olduğunuz yönetim modüllerine üst menüden veya aşağıdaki hızlı erişim kartlarından geçebilirsiniz.</body></html>"
+        );
+        subtitle.setFont(LunenTheme.FONT_BODY);
+        subtitle.setForeground(LunenTheme.TEXT_SECONDARY);
+        subtitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        textCol.add(pill);
+        textCol.add(Box.createVerticalStrut(12));
+        textCol.add(welcomeTitle);
+        textCol.add(Box.createVerticalStrut(8));
+        textCol.add(subtitle);
+        heroCard.add(textCol, BorderLayout.CENTER);
+
+        // Hızlı Modül Geçiş Kartları
+        if (!quickModules.isEmpty()) {
+            ResponsiveWrapPanel quickRow = new ResponsiveWrapPanel(FlowLayout.LEFT, 14, 14);
+            quickRow.setOpaque(false);
+            quickRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+            for (LunenAdminHeader.NavTabItem mod : quickModules) {
+                JPanel modCard = LunenComponents.createCardPanel(new BorderLayout(0, 10), 20);
+                modCard.setPreferredSize(new Dimension(255, 132));
+
+                JLabel modTitle = new JLabel(mod.title(), LunenIcons.grid(16, LunenTheme.ACCENT), JLabel.LEFT);
+                modTitle.setIconTextGap(8);
+                modTitle.setFont(LunenTheme.FONT_H3);
+                modTitle.setForeground(LunenTheme.TEXT_PRIMARY);
+
+                JLabel modHint = new JLabel("Modülü açmak ve kayıtları yönetmek için tıklayın.");
+                modHint.setFont(LunenTheme.FONT_SMALL);
+                modHint.setForeground(LunenTheme.TEXT_SECONDARY);
+
+                JButton openBtn = LunenComponents.createSecondaryButton(mod.title() + " →");
+                openBtn.setFont(LunenTheme.FONT_SMALL_BOLD);
+                openBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                openBtn.addActionListener(e -> selectTabByKey(mod.key()));
+
+                JPanel btnWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+                btnWrap.setOpaque(false);
+                btnWrap.add(openBtn);
+
+                modCard.add(modTitle, BorderLayout.NORTH);
+                modCard.add(modHint, BorderLayout.CENTER);
+                modCard.add(btnWrap, BorderLayout.SOUTH);
+                quickRow.add(modCard);
+            }
+
+            stack.add(heroCard);
+            stack.add(Box.createVerticalStrut(18));
+            stack.add(quickRow);
+        } else {
+            stack.add(heroCard);
+        }
+
+        wrapper.add(stack, BorderLayout.NORTH);
+        return wrapper;
+    }
+
+    private JPanel buildModulePlaceholderCard(String title, Permission permission, String description) {
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setOpaque(false);
+
         JPanel card = LunenComponents.createCardPanel(new BorderLayout(), 28);
         JPanel inner = new JPanel();
         inner.setOpaque(false);
@@ -260,17 +355,17 @@ public class AdminShellPanel extends JPanel {
         badge.setBackground(LunenTheme.INFO_SOFT);
         badge.setOpaque(true);
         badge.setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
-        badge.setAlignmentX(LEFT_ALIGNMENT);
+        badge.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel heading = new JLabel(title);
         heading.setFont(LunenTheme.FONT_H2);
         heading.setForeground(LunenTheme.TEXT_PRIMARY);
-        heading.setAlignmentX(LEFT_ALIGNMENT);
+        heading.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel desc = new JLabel("<html><body style='width:580px'>" + description + "</body></html>");
+        JLabel desc = new JLabel("<html><body style='width:640px'>" + description + "</body></html>");
         desc.setFont(LunenTheme.FONT_BODY);
         desc.setForeground(LunenTheme.TEXT_SECONDARY);
-        desc.setAlignmentX(LEFT_ALIGNMENT);
+        desc.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         inner.add(badge);
         inner.add(Box.createVerticalStrut(12));
@@ -279,37 +374,41 @@ public class AdminShellPanel extends JPanel {
         inner.add(desc);
 
         card.add(inner, BorderLayout.CENTER);
-        card.setPreferredSize(new Dimension(600, 190));
-        return card;
+        wrapper.add(card, BorderLayout.NORTH);
+        return wrapper;
     }
 
-    private JPanel buildInfoCard(String title, String message) {
+    private JPanel buildAccessDeniedCard() {
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setOpaque(false);
+
         JPanel card = LunenComponents.createCardPanel(new BorderLayout(0, 8), 28);
-        JLabel h = new JLabel(title);
+        JLabel h = new JLabel("Erişim Engellendi");
         h.setFont(LunenTheme.FONT_H2);
         h.setForeground(LunenTheme.DANGER);
-        JLabel m = new JLabel(message);
+        JLabel m = new JLabel("Yönetim ekranına yalnızca yetkili personel hesapları erişebilir.");
         m.setFont(LunenTheme.FONT_BODY);
         m.setForeground(LunenTheme.TEXT_SECONDARY);
         card.add(h, BorderLayout.NORTH);
         card.add(m, BorderLayout.CENTER);
-        return card;
+
+        wrapper.add(card, BorderLayout.NORTH);
+        return wrapper;
     }
 
     private void revalidateAndRepaint() {
-        tabBar.revalidate();
         tabHost.revalidate();
-        page.revalidate();
+        workspaceContainer.revalidate();
         revalidate();
         repaint();
     }
 
-    public BannerManagementPanel getBannerManagementPanel() {
-        return bannerManagementPanel;
+    public LunenAdminHeader getAdminHeader() {
+        return adminHeader;
     }
 
-    public LunenFooter getFooter() {
-        return footer;
+    public BannerManagementPanel getBannerManagementPanel() {
+        return bannerManagementPanel;
     }
 
     public void setOnBackToStore(Runnable onBackToStore) {
@@ -324,8 +423,96 @@ public class AdminShellPanel extends JPanel {
         bannerManagementPanel.setOnBannersChanged(onBannersChanged);
     }
 
-    /** Yalnızca aktif sekmenin doğal yüksekliğini raporlayan CardLayout. */
-    private static class ActiveOnlyCardLayout extends CardLayout {
+    /**
+     * Geniş ekranda içeriği maxWidth ortalı ve görünüm yüksekliğini %100 dolduracak şekilde yayan,
+     * küçük pencerelerde ise içerik sıkışmadan dikey kaydırmayı devreye sokan çalışma alanı konteyneri.
+     */
+    private static final class ViewportWorkspaceContainer extends JPanel implements Scrollable {
+        private final JComponent content;
+        private final int maxWidth;
+        private static final int PAD_TOP = 20;
+        private static final int PAD_BOTTOM = 22;
+        private static final int PAD_SIDE = 24;
+
+        ViewportWorkspaceContainer(JComponent content, int maxWidth) {
+            super(null);
+            this.content = content;
+            this.maxWidth = maxWidth;
+            setBackground(LunenTheme.BG_PAGE);
+            add(content);
+        }
+
+        private int resolveContentWidth(int containerWidth) {
+            int w = containerWidth > 0 ? containerWidth : maxWidth;
+            int avail = Math.max(320, w - PAD_SIDE * 2);
+            return Math.min(avail, maxWidth);
+        }
+
+        private int computeNaturalContentHeight(int targetWidth) {
+            if (content.getWidth() != targetWidth) {
+                content.setSize(targetWidth, Math.max(1, content.getHeight()));
+            }
+            return Math.max(content.getPreferredSize().height, content.getMinimumSize().height);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            int containerW = getWidth();
+            if (containerW <= 0 && getParent() != null) {
+                containerW = getParent().getWidth();
+            }
+            int contentW = resolveContentWidth(containerW);
+            int naturalH = computeNaturalContentHeight(contentW) + PAD_TOP + PAD_BOTTOM;
+            int viewportH = getParent() != null ? getParent().getHeight() : 0;
+            return new Dimension(Math.max(containerW, 640), Math.max(naturalH, viewportH));
+        }
+
+        @Override
+        public void doLayout() {
+            int containerW = getWidth();
+            int containerH = getHeight();
+            int contentW = resolveContentWidth(containerW);
+            int x = Math.max(PAD_SIDE, (containerW - contentW) / 2);
+            int availH = Math.max(240, containerH - PAD_TOP - PAD_BOTTOM);
+            int naturalH = computeNaturalContentHeight(contentW);
+            int targetH = Math.max(availH, naturalH);
+            content.setBounds(x, PAD_TOP, contentW, targetH);
+            content.doLayout();
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return 24;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return 120;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            if (getParent() == null) {
+                return false;
+            }
+            int contentW = resolveContentWidth(getParent().getWidth());
+            int requiredH = computeNaturalContentHeight(contentW) + PAD_TOP + PAD_BOTTOM;
+            return getParent().getHeight() >= requiredH;
+        }
+    }
+
+    /** Yalnızca aktif sekmenin doğal boyutunu hesaplayan CardLayout. */
+    private static final class ActiveOnlyCardLayout extends CardLayout {
         @Override
         public Dimension preferredLayoutSize(Container parent) {
             synchronized (parent.getTreeLock()) {

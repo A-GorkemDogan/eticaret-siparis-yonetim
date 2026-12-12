@@ -12,21 +12,23 @@ import com.lunen.dao.ReviewDAO;
 import com.lunen.dao.UserDAO;
 import com.lunen.db.DatabaseInitializer;
 import com.lunen.model.Banner;
-import com.lunen.model.CartItem;
 import com.lunen.model.Category;
-import com.lunen.model.CreditCardPayment;
-import com.lunen.model.Notification;
 import com.lunen.model.Order;
-import com.lunen.model.OrderItem;
-import com.lunen.model.OrderStatus;
 import com.lunen.model.OrderStatusHistory;
 import com.lunen.model.Product;
 import com.lunen.model.ProductVariant;
 import com.lunen.model.User;
 import com.lunen.patterns.builder.CustomPCBuilder;
+import com.lunen.patterns.facade.CheckoutFacade;
+import com.lunen.patterns.observer.OrderSubject;
 import com.lunen.security.Permission;
 import com.lunen.security.SessionManager;
+import com.lunen.ui.admin.AdminCategoryPanel;
+import com.lunen.ui.admin.AdminOrderPanel;
+import com.lunen.ui.admin.AdminProductPanel;
 import com.lunen.ui.admin.AdminShellPanel;
+import com.lunen.ui.admin.AdminDashboardPanel;
+import com.lunen.ui.admin.AdminUserPanel;
 import com.lunen.ui.auth.LoginPanel;
 import com.lunen.ui.customer.AccountPanel;
 import com.lunen.ui.customer.AddressFormPanel;
@@ -67,6 +69,11 @@ import java.util.function.Consumer;
 
 public class Main {
 
+    private static final String STOREFRONT_SHELL = "STOREFRONT_SHELL";
+    private static final String ADMIN_SHELL = "ADMIN_SHELL";
+    private static final String STORE_WINDOW_TITLE = "LUNEN — Oyuncu Ekipmanları & PC Mağazası";
+    private static final String ADMIN_WINDOW_TITLE = "LUNEN — Yönetim Uygulaması";
+
     public static void main(String[] args) {
         LunenTheme.apply();
         DatabaseInitializer.initialize();
@@ -85,24 +92,31 @@ public class Main {
         ReviewDAO reviewDAO = new ReviewDAO();
         BannerDAO bannerDAO = new BannerDAO();
 
-        // Taraf B DAO'ları (Canlı Veritabanı Bağlantısı)
+        // Taraf B DAO'ları ve Sipariş Orkestrasyon Katmanı (Facade + State + Observer)
         CategoryDAO categoryDAO = new CategoryDAO();
         ProductDAO productDAO = new ProductDAO();
         OrderDAO orderDAO = new OrderDAO();
         NotificationDAO notificationDAO = new NotificationDAO();
+        OrderSubject orderSubject = OrderSubject.createDefault();
+        CheckoutFacade checkoutFacade = new CheckoutFacade(cartDAO, orderDAO, orderSubject);
 
-        JFrame frame = new JFrame("LUNEN — Oyuncu Ekipmanları & PC Mağazası");
+        JFrame frame = new JFrame(STORE_WINDOW_TITLE);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setMinimumSize(new Dimension(820, 620));
         frame.setSize(1280, 820);
         frame.setLocationRelativeTo(null);
         frame.setLayout(new BorderLayout());
 
+        // Kök Çift Kabuk (Dual-Shell) Yöneticisi: STOREFRONT_SHELL <-> ADMIN_SHELL
+        CardLayout shellCards = new CardLayout();
+        JPanel rootShellHost = new JPanel(shellCards);
+
         CardLayout pageCards = new CardLayout();
         JPanel pageHost = new JPanel(pageCards);
 
         Deque<String> navHistory = new ArrayDeque<>();
         final String[] currentPage = {"HOME"};
+        final String[] currentShell = {STOREFRONT_SHELL};
         final String[] pendingAfterAuth = {null};
         final Integer[] lastViewedProductId = {null};
 
@@ -122,20 +136,39 @@ public class Main {
         ProductDetailPanel detailPanel = new ProductDetailPanel(cartDAO, favoriteDAO, reviewDAO);
         CartPanel cartPanel = new CartPanel(cartDAO, addressDAO);
         AddressFormPanel addressFormPanel = new AddressFormPanel(addressDAO);
-        CheckoutPanel checkoutPanel = new CheckoutPanel();
+        CheckoutPanel checkoutPanel = new CheckoutPanel(checkoutFacade);
         AccountPanel accountPanel = new AccountPanel(userDAO, addressDAO, favoriteDAO);
         CustomPCPanel customPCPanel = new CustomPCPanel(cartDAO, () -> loadPcPartsViaProductDAO(productDAO));
         AdminShellPanel adminShellPanel = new AdminShellPanel(bannerDAO);
+        AdminProductPanel adminProductPanel = new AdminProductPanel(productDAO, categoryDAO, null);
+        AdminOrderPanel adminOrderPanel = new AdminOrderPanel(orderDAO, notificationDAO, orderSubject, null);
+        AdminCategoryPanel adminCategoryPanel = new AdminCategoryPanel(categoryDAO, null);
+        adminShellPanel.registerModulePanel(Permission.MANAGE_PRODUCTS, adminProductPanel, adminProductPanel::refreshData);
+        adminShellPanel.registerModulePanel(Permission.MANAGE_ORDERS, adminOrderPanel, adminOrderPanel::refreshData);
+        adminShellPanel.registerModulePanel(Permission.MANAGE_CATEGORIES, adminCategoryPanel, adminCategoryPanel::refreshData);
+        AdminUserPanel adminUserPanel = new AdminUserPanel(userDAO);
+        AdminDashboardPanel adminDashboardPanel = new AdminDashboardPanel(
+                orderDAO, productDAO, bannerDAO, userDAO, notificationDAO, reviewDAO,
+                adminShellPanel::selectTabByKey
+        );
+        adminShellPanel.registerModulePanel(Permission.MANAGE_USERS, adminUserPanel, adminUserPanel::refreshData);
+        adminShellPanel.registerOverviewPanel(adminDashboardPanel, adminDashboardPanel::refreshData);
         LunenSearchOverlay searchOverlay = new LunenSearchOverlay(categoryDAO, productDAO);
         frame.setGlassPane(searchOverlay);
 
         Runnable syncHeaderWithSession = () -> {
             SessionManager sm = SessionManager.getInstance();
             if (!sm.isLoggedIn()) {
+                header.setStaffPreviewMode(false);
                 header.setGuestMode(true);
+                header.setCartCount(0);
+            } else if (sm.isStaff()) {
+                header.setGuestMode(false);
+                header.setStaffPreviewMode(true);
                 header.setCartCount(0);
             } else {
                 User active = sm.getCurrentUser();
+                header.setStaffPreviewMode(false);
                 header.setGuestMode(false);
                 header.setUserTooltip(active.getFullName() + " (" + active.getRoleDisplayName() + ")");
                 int count = active.hasPermission(Permission.SHOP_AND_INTERACT)
@@ -145,7 +178,32 @@ public class Main {
             }
         };
 
+        Runnable switchToStorefrontShell = () -> {
+            if (!STOREFRONT_SHELL.equals(currentShell[0])) {
+                currentShell[0] = STOREFRONT_SHELL;
+                frame.setTitle(STORE_WINDOW_TITLE);
+                shellCards.show(rootShellHost, STOREFRONT_SHELL);
+            }
+        };
+
+        Runnable openAdminShell = () -> {
+            SessionManager sm = SessionManager.getInstance();
+            if (!sm.isStaff()) {
+                return;
+            }
+            searchOverlay.hideOverlay();
+            currentShell[0] = ADMIN_SHELL;
+            frame.setTitle(ADMIN_WINDOW_TITLE);
+            adminShellPanel.refreshForCurrentUser();
+            shellCards.show(rootShellHost, ADMIN_SHELL);
+        };
+
         BiConsumer<String, Boolean> navigateTo = (target, pushCurrent) -> {
+            if ("ACCOUNT".equals(target) && SessionManager.getInstance().isStaff()) {
+                openAdminShell.run();
+                return;
+            }
+            switchToStorefrontShell.run();
             if (pushCurrent && !target.equals(currentPage[0])) {
                 navHistory.push(currentPage[0]);
             }
@@ -157,11 +215,9 @@ public class Main {
                 catalogFilterPanel.refreshCurrentResults();
             } else if ("PC_BUILDER".equals(target)) {
                 customPCPanel.refreshData();
-            } else if ("ADMIN".equals(target)) {
-                adminShellPanel.refreshForCurrentUser();
             } else if ("DETAIL".equals(target) && lastViewedProductId[0] != null) {
                 Product fresh = productDAO.getProductById(lastViewedProductId[0]);
-                if (fresh != null) {
+                if (fresh != null && fresh.isActive()) {
                     detailPanel.loadProduct(
                             fresh,
                             productDAO.getOptionsWithValues(fresh.getId()),
@@ -217,7 +273,7 @@ public class Main {
                 return;
             }
             if (sm.isStaff()) {
-                navigateTo.accept("ADMIN", true);
+                openAdminShell.run();
                 return;
             }
             navigateTo.accept("ACCOUNT", true);
@@ -282,6 +338,27 @@ public class Main {
             homeSlot.repaint();
         };
 
+        Runnable refreshStorefrontCatalog = () -> {
+            rebuildHomeRef[0].run();
+            catalogFilterPanel.refreshCurrentResults();
+            if ("PC_BUILDER".equals(currentPage[0])) {
+                customPCPanel.refreshData();
+            } else if ("DETAIL".equals(currentPage[0]) && lastViewedProductId[0] != null) {
+                Product fresh = productDAO.getProductById(lastViewedProductId[0]);
+                if (fresh != null && fresh.isActive()) {
+                    detailPanel.loadProduct(
+                            fresh,
+                            productDAO.getOptionsWithValues(fresh.getId()),
+                            productDAO.getVariantsByProductId(fresh.getId(), true)
+                    );
+                } else {
+                    lastViewedProductId[0] = null;
+                    currentPage[0] = "HOME";
+                    pageCards.show(pageHost, "HOME");
+                }
+            }
+        };
+
         // 3. LoginPanel Bağlantıları
         loginPanel.setOnBack(goBack);
         loginPanel.setOnAuthSuccess(loggedInUser -> {
@@ -291,7 +368,9 @@ public class Main {
             if (loggedInUser.canAccessAdminPanel()) {
                 pendingAfterAuth[0] = null;
                 navHistory.clear();
-                navigateTo.accept("ADMIN", false);
+                currentPage[0] = "HOME";
+                pageCards.show(pageHost, "HOME");
+                openAdminShell.run();
                 return;
             }
 
@@ -309,6 +388,7 @@ public class Main {
         header.setOnCartClick(showCart);
         header.setOnProfileClick(showAccount);
         header.setOnLoginClick(() -> openAuth.accept(null, null));
+        header.setOnReturnToAdminClick(openAdminShell);
         header.setOnPcBuilderClick(showPcBuilder);
         header.setOnContactClick(showContact);
         header.setOnCategorySelect(openCatalogByCategory);
@@ -385,83 +465,12 @@ public class Main {
             }
         });
 
-        // 7. Canlı Ödeme & Sipariş Oluşturma (Taraf B CheckoutFacade eklendiğinde tek satırla devredilebilir)
+        // 7. Canlı Ödeme & Sipariş Oluşturma (CheckoutFacade üzerinden orkestre edilir)
         checkoutPanel.setOnBackToCart(goBack);
-        checkoutPanel.setOnCheckoutSubmit((payment, address, note, items, sub, ship, grand) -> {
-            User activeUser = SessionManager.getInstance().getCurrentUser();
-            try {
-                Order order = new Order();
-                order.setUserId(activeUser.getId());
-                order.setSubtotalAmount(sub);
-                order.setShippingFee(ship);
-                order.setTotalAmount(grand);
-                order.setShippingAddressTitle(address.getTitle());
-                order.setShippingAddress(
-                        address.getRecipientFullName() + " (" + address.getPhone() + ") — " + address.getFormattedAddress()
-                );
-                order.setOrderNote(note);
-                order.setPaymentMethod(payment instanceof CreditCardPayment ? "KART" : "IBAN");
-                order.setPaymentRef(payment.getPaymentReference());
-                order.setStatus(OrderStatus.CREATED);
-
-                List<OrderItem> orderItems = new ArrayList<>();
-                for (CartItem ci : items) {
-                    OrderItem oi = new OrderItem();
-                    oi.setVariantId(ci.getVariantId());
-                    oi.setProductName(ci.getProductName());
-                    oi.setVariantName(ci.getVariantName());
-                    oi.setQuantity(ci.getQuantity());
-                    oi.setUnitPrice(ci.getUnitPrice());
-                    oi.setBundleName(ci.getBundleName());
-                    orderItems.add(oi);
-                }
-
-                int orderId = orderDAO.createOrder(order, orderItems);
-
-                // Stok düşümü ve kritik stok (<10) uyarısı
-                for (OrderItem oi : orderItems) {
-                    productDAO.changeVariantStock(oi.getVariantId(), -oi.getQuantity());
-                    ProductVariant updatedVariant = productDAO.getVariantById(oi.getVariantId());
-                    if (updatedVariant != null && updatedVariant.getStock() < 10) {
-                        notificationDAO.addNotification(new Notification(
-                                orderId,
-                                null,
-                                "STOCK_ALERT",
-                                "Kritik stok uyarısı: " + oi.getProductName() + " (" + oi.getVariantName()
-                                        + ") kalan stok: " + updatedVariant.getStock()
-                        ));
-                    }
-                }
-
-                // Başlangıç durum geçmişi ve müşteri sipariş bildirimi
-                orderDAO.addStatusHistory(new OrderStatusHistory(
-                        orderId, null, OrderStatus.CREATED.name(), activeUser.getId()
-                ));
-                notificationDAO.addNotification(new Notification(
-                        orderId,
-                        activeUser.getId(),
-                        "CUSTOMER",
-                        "#" + orderId + " numaralı siparişiniz başarıyla oluşturuldu ("
-                                + LunenTheme.formatPrice(grand) + " · Referans: " + payment.getPaymentReference() + ")."
-                ));
-
-                cartDAO.clearCart(activeUser.getId());
-                syncHeaderWithSession.run();
-                rebuildHomeRef[0].run();
-
-                String methodDisplay = (payment instanceof CreditCardPayment)
-                        ? "Kredi / Banka Kartı"
-                        : "Havale / EFT (IBAN)";
-                navHistory.clear();
-                checkoutPanel.showOrderSuccess(orderId, grand, methodDisplay);
-            } catch (Exception ex) {
-                JOptionPane.showMessageDialog(
-                        frame,
-                        ex.getMessage() != null ? ex.getMessage() : "Sipariş oluşturulurken bir hata oluştu.",
-                        "Sipariş Hatası",
-                        JOptionPane.WARNING_MESSAGE
-                );
-            }
+        checkoutPanel.setOnOrderCompleted(createdOrder -> {
+            navHistory.clear();
+            syncHeaderWithSession.run();
+            rebuildHomeRef[0].run();
         });
         checkoutPanel.setOnGoToOrders(() -> {
             navHistory.clear();
@@ -470,7 +479,7 @@ public class Main {
         });
         checkoutPanel.setOnContinueShopping(showHome);
 
-        // 8. Hesabım (Siparişlerim & Bildirimlerim Köprüleri)
+        // 8. Hesabım (Siparişlerim & Bildirimlerim Köprüleri — OrderDAO, NotificationDAO, State & Observer)
         accountPanel.setOrdersBridge(new AccountPanel.OrdersBridge() {
             @Override
             public List<Order> getOrdersForUser(int userId) {
@@ -484,31 +493,7 @@ public class Main {
 
             @Override
             public void cancelOrder(Order order) {
-                if (order.getStatus() != OrderStatus.CREATED && order.getStatus() != OrderStatus.APPROVED) {
-                    throw new IllegalStateException("Bu aşamadaki sipariş iptal edilemez.");
-                }
-                User active = SessionManager.getInstance().getCurrentUser();
-                OrderStatus oldStatus = order.getStatus();
-
-                orderDAO.updateOrderStatus(order.getId(), OrderStatus.CANCELLED);
-
-                // İptal edilen siparişteki tüm varyant stoklarını geri yükle
-                List<OrderItem> itemsToRestore = order.getItems() != null && !order.getItems().isEmpty()
-                        ? order.getItems()
-                        : orderDAO.getOrderItems(order.getId());
-                for (OrderItem oi : itemsToRestore) {
-                    productDAO.changeVariantStock(oi.getVariantId(), oi.getQuantity());
-                }
-
-                orderDAO.addStatusHistory(new OrderStatusHistory(
-                        order.getId(), oldStatus.name(), OrderStatus.CANCELLED.name(), active.getId()
-                ));
-                notificationDAO.addNotification(new Notification(
-                        order.getId(),
-                        order.getUserId(),
-                        "CUSTOMER",
-                        "#" + order.getId() + " numaralı siparişiniz iptal edildi ve ürün stokları iade edildi."
-                ));
+                checkoutFacade.cancelOrder(order);
                 rebuildHomeRef[0].run();
             }
         });
@@ -550,17 +535,34 @@ public class Main {
         customPCPanel.setOnCartCountChanged(header::setCartCount);
         customPCPanel.setOnAuthRequired(msg -> openAuth.accept(msg, "PC_BUILDER"));
 
-        // 8c. Tek Pencere Personel Yönetim Kabuğu (AdminShellPanel) Bağlantıları
-        adminShellPanel.setOnBackToStore(showHome);
-        adminShellPanel.setOnBannersChanged(rebuildHomeRef[0]);
+        // 8c. Tam Ekran Yönetim Kabuğu (ADMIN_SHELL) ve Modül Senkronizasyon Bağlantıları
+        adminShellPanel.setOnBackToStore(() -> {
+            syncHeaderWithSession.run();
+            refreshStorefrontCatalog.run();
+            showHome.run();
+        });
+        adminShellPanel.setOnBannersChanged(refreshStorefrontCatalog);
+        adminProductPanel.setOnProductDataChanged(refreshStorefrontCatalog);
+        adminCategoryPanel.setOnCategoryDataChanged(() -> {
+            refreshStorefrontCatalog.run();
+            if (SessionManager.getInstance().hasPermission(Permission.MANAGE_PRODUCTS)) {
+                adminProductPanel.refreshData();
+            }
+        });
+        adminOrderPanel.setOnOrderDataChanged(() -> {
+            refreshStorefrontCatalog.run();
+            if (SessionManager.getInstance().hasPermission(Permission.MANAGE_PRODUCTS)) {
+                adminProductPanel.refreshData();
+            }
+        });
         adminShellPanel.setOnLogout(() -> {
             SessionManager.getInstance().loginAsGuest();
             syncHeaderWithSession.run();
-            rebuildHomeRef[0].run();
+            refreshStorefrontCatalog.run();
             showHome.run();
         });
 
-        // 9. Tüm Footer Linkleri
+        // 9. Tüm Mağaza Footer Linkleri (ADMIN_SHELL içerisinde mağaza footer'ı bulunmaz)
         for (LunenFooter f : List.of(
                 homeFooter,
                 loginPanel.getFooter(),
@@ -570,8 +572,7 @@ public class Main {
                 addressFormPanel.getFooter(),
                 checkoutPanel.getFooter(),
                 accountPanel.getFooter(),
-                customPCPanel.getFooter(),
-                adminShellPanel.getFooter()
+                customPCPanel.getFooter()
         )) {
             f.setOnHomeClick(showHome);
             f.setOnPcBuilderClick(showPcBuilder);
@@ -580,7 +581,7 @@ public class Main {
             f.setOnContactClick(showContact);
         }
 
-        // 10. Başlat
+        // 10. Başlat (Çift Kabuk: STOREFRONT_SHELL & ADMIN_SHELL)
         rebuildHomeRef[0].run();
         syncHeaderWithSession.run();
 
@@ -593,10 +594,16 @@ public class Main {
         pageHost.add(checkoutPanel, "CHECKOUT");
         pageHost.add(accountPanel, "ACCOUNT");
         pageHost.add(customPCPanel, "PC_BUILDER");
-        pageHost.add(adminShellPanel, "ADMIN");
 
-        frame.add(header, BorderLayout.NORTH);
-        frame.add(pageHost, BorderLayout.CENTER);
+        JPanel storefrontShell = new JPanel(new BorderLayout());
+        storefrontShell.add(header, BorderLayout.NORTH);
+        storefrontShell.add(pageHost, BorderLayout.CENTER);
+
+        rootShellHost.add(storefrontShell, STOREFRONT_SHELL);
+        rootShellHost.add(adminShellPanel, ADMIN_SHELL);
+
+        frame.add(rootShellHost, BorderLayout.CENTER);
+        shellCards.show(rootShellHost, STOREFRONT_SHELL);
         frame.setVisible(true);
     }
 

@@ -15,7 +15,6 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -34,88 +33,89 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Yönetici Kategori Yönetim Ekranı:
- * Kategori ekleme, listeleme, arama, güncelleme, görsel önizleme ve güvenli silme işlemlerini yönetir.
+ * Yönetici Kategori Yönetim Ekranı (Tek Pencere Kart Düzeni):
+ * Kategori ekleme, listeleme, arama, güncelleme, sürükle-bırak görsel yükleme ve veri bütünlüğü korumalı silme işlemlerini yönetir.
  */
 public class AdminCategoryPanel extends JPanel {
 
     private final CategoryDAO categoryDAO;
-    private final Runnable onCategoryDataChanged;
+    private Runnable onCategoryDataChanged;
 
     private List<Category> allCategories = new ArrayList<>();
     private List<Category> displayedCategories = new ArrayList<>();
     private Category selectedCategory;
 
+    private final JLabel countTitleLabel;
     private final JTextField searchField;
-    private final JLabel countLabel;
     private final DefaultTableModel tableModel;
     private final JTable categoryTable;
-
-    private final JLabel formTitleLabel;
-    private final JLabel imagePreviewLabel;
-    private final JTextField nameField;
-    private final JTextField imagePathField;
-    private final JTextArea descriptionArea;
-
-    private final JButton saveButton;
-    private final JButton clearButton;
     private final JButton deleteButton;
 
+    private final JLabel formTitleLabel;
+    private final LunenImageDropZone imageDropZone;
+    private JTextField nameField;
+    private final JTextArea descriptionArea;
+    private final JLabel formStatusLabel;
+    private final JButton saveButton;
+    private final JButton clearButton;
+
     public AdminCategoryPanel() {
-        this(null);
+        this(new CategoryDAO(), null);
     }
 
     public AdminCategoryPanel(Runnable onCategoryDataChanged) {
-        this.categoryDAO = new CategoryDAO();
+        this(new CategoryDAO(), onCategoryDataChanged);
+    }
+
+    public AdminCategoryPanel(CategoryDAO categoryDAO, Runnable onCategoryDataChanged) {
+        super(new BorderLayout());
+        this.categoryDAO = categoryDAO != null ? categoryDAO : new CategoryDAO();
         this.onCategoryDataChanged = onCategoryDataChanged;
+        setOpaque(false);
 
-        setLayout(new BorderLayout(0, 16));
-        setBackground(LunenTheme.BG_PAGE);
-        setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
+        // =====================================================================
+        // SOL KART: KATEGORİ LİSTESİ, ARAMA VE HIZLI AKSİYONLAR
+        // =====================================================================
+        JPanel listCard = LunenComponents.createCardPanel(new BorderLayout(0, 12), 22);
 
-        // 1. Üst Başlık ve Arama Şeridi
-        JPanel topBar = new JPanel(new BorderLayout(16, 8));
-        topBar.setOpaque(false);
+        JPanel listTopBlock = new JPanel(new BorderLayout(0, 10));
+        listTopBlock.setOpaque(false);
 
-        JPanel titleBox = new JPanel();
-        titleBox.setOpaque(false);
-        titleBox.setLayout(new BoxLayout(titleBox, BoxLayout.Y_AXIS));
+        JPanel listHeader = new JPanel(new BorderLayout(10, 0));
+        listHeader.setOpaque(false);
 
-        JLabel pageTitle = new JLabel("Kategori Yönetimi");
-        pageTitle.setFont(LunenTheme.FONT_H2);
-        pageTitle.setForeground(LunenTheme.TEXT_PRIMARY);
+        countTitleLabel = new JLabel("Mağaza Kategorileri");
+        countTitleLabel.setFont(LunenTheme.FONT_H2);
+        countTitleLabel.setForeground(LunenTheme.TEXT_PRIMARY);
 
-        countLabel = new JLabel("Toplam 0 kategori");
-        countLabel.setFont(LunenTheme.FONT_SMALL);
-        countLabel.setForeground(LunenTheme.TEXT_SECONDARY);
+        JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        headerActions.setOpaque(false);
 
-        titleBox.add(pageTitle);
-        titleBox.add(Box.createVerticalStrut(2));
-        titleBox.add(countLabel);
+        JButton refreshBtn = LunenComponents.createSecondaryButton("Yenile");
+        refreshBtn.addActionListener(e -> refreshData());
 
-        JPanel actionBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        actionBar.setOpaque(false);
+        JButton newCategoryBtn = LunenComponents.createPrimaryButton("+ Yeni Kategori");
+        newCategoryBtn.addActionListener(e -> {
+            resetForm();
+            nameField.requestFocusInWindow();
+        });
+
+        headerActions.add(refreshBtn);
+        headerActions.add(newCategoryBtn);
+
+        listHeader.add(countTitleLabel, BorderLayout.WEST);
+        listHeader.add(headerActions, BorderLayout.EAST);
 
         searchField = LunenComponents.createTextField("Kategori adı veya açıklama ara...");
-        searchField.setPreferredSize(new Dimension(260, 38));
+        searchField.setPreferredSize(new Dimension(240, 36));
         searchField.getDocument().addDocumentListener(new DocumentListener() {
             @Override public void insertUpdate(DocumentEvent e) { applyFilter(); }
             @Override public void removeUpdate(DocumentEvent e) { applyFilter(); }
             @Override public void changedUpdate(DocumentEvent e) { applyFilter(); }
         });
 
-        JButton refreshBtn = LunenComponents.createSecondaryButton("Yenile");
-        refreshBtn.addActionListener(e -> refreshData());
-
-        actionBar.add(searchField);
-        actionBar.add(refreshBtn);
-
-        topBar.add(titleBox, BorderLayout.WEST);
-        topBar.add(actionBar, BorderLayout.EAST);
-        add(topBar, BorderLayout.NORTH);
-
-        // 2. Sol Panel: Kategori Tablosu
-        JPanel tableCard = LunenComponents.createCardPanel(new BorderLayout(0, 10), 16);
+        listTopBlock.add(listHeader, BorderLayout.NORTH);
+        listTopBlock.add(searchField, BorderLayout.SOUTH);
 
         tableModel = new DefaultTableModel(new Object[]{"ID", "Kategori Adı", "Açıklama", "Görsel Yolu"}, 0) {
             @Override
@@ -128,11 +128,12 @@ public class AdminCategoryPanel extends JPanel {
         LunenComponents.styleTable(categoryTable);
         categoryTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         categoryTable.setAutoCreateRowSorter(true);
-        categoryTable.getColumnModel().getColumn(0).setMaxWidth(65);
-        categoryTable.getColumnModel().getColumn(0).setPreferredWidth(55);
-        categoryTable.getColumnModel().getColumn(1).setPreferredWidth(180);
-        categoryTable.getColumnModel().getColumn(2).setPreferredWidth(260);
-        categoryTable.getColumnModel().getColumn(3).setPreferredWidth(170);
+        categoryTable.getColumnModel().getColumn(0).setMaxWidth(60);
+        categoryTable.getColumnModel().getColumn(0).setPreferredWidth(50);
+        categoryTable.getColumnModel().getColumn(0).setCellRenderer(AdminUiSupport.centeredCellRenderer());
+        categoryTable.getColumnModel().getColumn(1).setPreferredWidth(175);
+        categoryTable.getColumnModel().getColumn(2).setPreferredWidth(250);
+        categoryTable.getColumnModel().getColumn(3).setPreferredWidth(155);
 
         categoryTable.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
@@ -140,38 +141,53 @@ public class AdminCategoryPanel extends JPanel {
             }
         });
 
-        JScrollPane tableScroll = LunenComponents.createCleanScrollPane(categoryTable);
+        JScrollPane tableScroll = new JScrollPane(categoryTable);
+        tableScroll.setColumnHeaderView(categoryTable.getTableHeader());
+        tableScroll.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER));
         tableScroll.getViewport().setBackground(LunenTheme.BG_CARD);
-        tableCard.add(tableScroll, BorderLayout.CENTER);
+        tableScroll.setPreferredSize(new Dimension(460, 380));
 
-        // 3. Sağ Panel: Kategori Ekle / Düzenle Formu
-        JPanel formCard = LunenComponents.createCardPanel(new BorderLayout(), 20);
+        JPanel listFooter = new JPanel(new BorderLayout(10, 0));
+        listFooter.setOpaque(false);
+
+        JLabel selectionHint = new JLabel("Düzenlemek için tablodan bir kategori seçin.");
+        selectionHint.setFont(LunenTheme.FONT_SMALL);
+        selectionHint.setForeground(LunenTheme.TEXT_MUTED);
+
+        JPanel rowActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        rowActions.setOpaque(false);
+
+        deleteButton = LunenComponents.createDangerButton("Seçili Kategoriyi Sil");
+        deleteButton.setEnabled(false);
+        deleteButton.addActionListener(e -> handleDelete());
+        rowActions.add(deleteButton);
+
+        listFooter.add(selectionHint, BorderLayout.WEST);
+        listFooter.add(rowActions, BorderLayout.EAST);
+
+        listCard.add(listTopBlock, BorderLayout.NORTH);
+        listCard.add(tableScroll, BorderLayout.CENTER);
+        listCard.add(listFooter, BorderLayout.SOUTH);
+
+        // =====================================================================
+        // SAĞ KART: KATEGORİ EKLE / DÜZENLE FORMU (AYNI PENCERE İÇİNDE)
+        // =====================================================================
+        JPanel formCard = LunenComponents.createCardPanel(new BorderLayout(0, 10), 22);
         JPanel formContent = new JPanel();
         formContent.setOpaque(false);
         formContent.setLayout(new BoxLayout(formContent, BoxLayout.Y_AXIS));
 
         formTitleLabel = new JLabel("Yeni Kategori Ekle");
-        formTitleLabel.setFont(LunenTheme.FONT_H3);
+        formTitleLabel.setFont(LunenTheme.FONT_H2);
         formTitleLabel.setForeground(LunenTheme.TEXT_PRIMARY);
         formTitleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        imagePreviewLabel = LunenComponents.createProductImageBox(null, "Görsel Önizleme", 260, 130);
-        imagePreviewLabel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 135));
-        imagePreviewLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        imagePreviewLabel.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER, 1, true));
+        imageDropZone = new LunenImageDropZone("category", "Kategori görselini sürükleyin veya seçin", 112);
 
         nameField = LunenComponents.createTextField("Örn: Mekanik Klavyeler");
-        nameField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        nameField.setPreferredSize(new Dimension(120, 36));
+        nameField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
         nameField.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        imagePathField = LunenComponents.createTextField("Örn: images/cat_keyboard.png");
-        imagePathField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
-        imagePathField.setAlignmentX(Component.LEFT_ALIGNMENT);
-        imagePathField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { updateImagePreview(); }
-            @Override public void removeUpdate(DocumentEvent e) { updateImagePreview(); }
-            @Override public void changedUpdate(DocumentEvent e) { updateImagePreview(); }
-        });
 
         descriptionArea = new JTextArea(4, 20);
         descriptionArea.setFont(LunenTheme.FONT_BODY);
@@ -181,88 +197,78 @@ public class AdminCategoryPanel extends JPanel {
 
         JScrollPane descScroll = new JScrollPane(descriptionArea);
         descScroll.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER_STRONG, 1, true));
-        descScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 110));
-        descScroll.setPreferredSize(new Dimension(260, 95));
+        descScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 105));
+        descScroll.setPreferredSize(new Dimension(260, 96));
         descScroll.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        formContent.add(formTitleLabel);
-        formContent.add(Box.createVerticalStrut(14));
-        formContent.add(imagePreviewLabel);
-        formContent.add(Box.createVerticalStrut(14));
-        formContent.add(createFieldLabel("Kategori Adı *"));
-        formContent.add(Box.createVerticalStrut(5));
-        formContent.add(nameField);
-        formContent.add(Box.createVerticalStrut(12));
-        formContent.add(createFieldLabel("Görsel Yolu (resources altı)"));
-        formContent.add(Box.createVerticalStrut(5));
-        formContent.add(imagePathField);
-        formContent.add(Box.createVerticalStrut(12));
-        formContent.add(createFieldLabel("Açıklama"));
-        formContent.add(Box.createVerticalStrut(5));
-        formContent.add(descScroll);
-        formContent.add(Box.createVerticalStrut(18));
-
-        // Form Butonları
-        JPanel primaryActions = new JPanel(new GridLayout(1, 2, 10, 0));
-        primaryActions.setOpaque(false);
-        primaryActions.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        primaryActions.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        saveButton = LunenComponents.createPrimaryButton("Kategori Ekle");
-        saveButton.addActionListener(e -> handleSave());
-
-        clearButton = LunenComponents.createSecondaryButton("Formu Temizle");
-        clearButton.addActionListener(e -> resetForm());
-
-        primaryActions.add(saveButton);
-        primaryActions.add(clearButton);
-
-        deleteButton = LunenComponents.createDangerButton("Seçili Kategoriyi Sil");
-        deleteButton.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-        deleteButton.setAlignmentX(Component.LEFT_ALIGNMENT);
-        deleteButton.setEnabled(false);
-        deleteButton.addActionListener(e -> handleDelete());
-
         JLabel infoNote = new JLabel(
-                "<html><body style='width:230px'>Not: Altında en az bir ürün bulunan kategoriler veri bütünlüğü gereği silinemez.</body></html>",
+                "<html><body style='width:280px'>Not: Altında en az bir ürün bulunan kategoriler veri bütünlüğü gereği silinemez.</body></html>",
                 SwingConstants.LEFT
         );
         infoNote.setFont(LunenTheme.FONT_SMALL);
         infoNote.setForeground(LunenTheme.TEXT_MUTED);
         infoNote.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        formContent.add(primaryActions);
-        formContent.add(Box.createVerticalStrut(10));
-        formContent.add(deleteButton);
+        formStatusLabel = new JLabel(" ");
+        formStatusLabel.setFont(LunenTheme.FONT_SMALL_BOLD);
+        formStatusLabel.setForeground(LunenTheme.DANGER);
+        formStatusLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        formStatusLabel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 22));
+
+        JPanel primaryActions = new JPanel(new GridLayout(1, 2, 10, 0));
+        primaryActions.setOpaque(false);
+        primaryActions.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        primaryActions.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        clearButton = LunenComponents.createSecondaryButton("Formu Temizle");
+        clearButton.addActionListener(e -> resetForm());
+
+        saveButton = LunenComponents.createPrimaryButton("Kategori Kaydet");
+        saveButton.addActionListener(e -> handleSave());
+
+        primaryActions.add(clearButton);
+        primaryActions.add(saveButton);
+
+        formContent.add(formTitleLabel);
         formContent.add(Box.createVerticalStrut(12));
+        formContent.add(createFieldLabel("Kategori Görseli (opsiyonel)"));
+        formContent.add(Box.createVerticalStrut(4));
+        formContent.add(imageDropZone);
+        formContent.add(Box.createVerticalStrut(12));
+        formContent.add(createFieldLabel("Kategori Adı *"));
+        formContent.add(Box.createVerticalStrut(4));
+        formContent.add(nameField);
+        formContent.add(Box.createVerticalStrut(10));
+        formContent.add(createFieldLabel("Açıklama"));
+        formContent.add(Box.createVerticalStrut(4));
+        formContent.add(descScroll);
+        formContent.add(Box.createVerticalStrut(10));
         formContent.add(infoNote);
+        formContent.add(Box.createVerticalStrut(10));
+        formContent.add(formStatusLabel);
+        formContent.add(Box.createVerticalStrut(10));
+        formContent.add(primaryActions);
 
         JScrollPane formScroll = LunenComponents.createCleanScrollPane(formContent);
         formScroll.getViewport().setBackground(LunenTheme.BG_CARD);
         formCard.add(formScroll, BorderLayout.CENTER);
-        formCard.setMinimumSize(new Dimension(300, 420));
 
-        // Responsive SplitPane (Pencere boyutu değiştikçe tablo ve form orantılı esner)
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, tableCard, formCard);
-        splitPane.setResizeWeight(0.64);
-        splitPane.setDividerSize(10);
-        splitPane.setBorder(BorderFactory.createEmptyBorder());
-        splitPane.setOpaque(false);
-        splitPane.setContinuousLayout(true);
-
-        add(splitPane, BorderLayout.CENTER);
+        AdminUiSupport.AdminWorkspaceSplit split = new AdminUiSupport.AdminWorkspaceSplit(
+                listCard, formCard, 0.60, 0.40, 880, 20, 520
+        );
+        add(split, BorderLayout.CENTER);
 
         applyRoleRestrictions();
-        refreshData();
     }
 
     public void refreshData() {
+        applyRoleRestrictions();
         try {
             allCategories = categoryDAO.getAllCategories();
             applyFilter();
             resetForm();
         } catch (RuntimeException ex) {
-            showError("Kategoriler yüklenemedi: " + ex.getMessage());
+            showFormStatus("Kategoriler yüklenemedi: " + ex.getMessage(), true);
         }
     }
 
@@ -286,81 +292,89 @@ public class AdminCategoryPanel extends JPanel {
             }
         }
 
-        countLabel.setText("Toplam " + displayedCategories.size() + " / " + allCategories.size() + " kategori gösteriliyor");
+        if (displayedCategories.size() == allCategories.size()) {
+            countTitleLabel.setText("Mağaza Kategorileri (" + allCategories.size() + ")");
+        } else {
+            countTitleLabel.setText("Mağaza Kategorileri (" + displayedCategories.size() + " / " + allCategories.size() + ")");
+        }
     }
 
     private void onTableSelectionChanged() {
         int viewRow = categoryTable.getSelectedRow();
         if (viewRow < 0) {
+            deleteButton.setEnabled(false);
             return;
         }
         int modelRow = categoryTable.convertRowIndexToModel(viewRow);
         if (modelRow < 0 || modelRow >= displayedCategories.size()) {
+            deleteButton.setEnabled(false);
             return;
         }
 
         selectedCategory = displayedCategories.get(modelRow);
         formTitleLabel.setText("Kategori Düzenle (#" + selectedCategory.getId() + ")");
         nameField.setText(selectedCategory.getName() != null ? selectedCategory.getName() : "");
-        imagePathField.setText(selectedCategory.getImagePath() != null ? selectedCategory.getImagePath() : "");
+        imageDropZone.setImagePath(selectedCategory.getImagePath());
         descriptionArea.setText(selectedCategory.getDescription() != null ? selectedCategory.getDescription() : "");
         saveButton.setText("Değişiklikleri Kaydet");
         deleteButton.setEnabled(hasManagePermission());
-        updateImagePreview();
+        showFormStatus(" ", false);
     }
 
     private void handleSave() {
         if (!hasManagePermission()) {
-            showError("Kategori düzenleme yetkiniz bulunmuyor.");
+            showFormStatus("Kategori düzenleme yetkiniz bulunmuyor.", true);
             return;
         }
 
         String name = nameField.getText().trim();
         String description = descriptionArea.getText().trim();
-        String imagePath = imagePathField.getText().trim();
+        String imagePath = imageDropZone.getImagePath();
 
         if (name.isEmpty()) {
-            showWarning("Kategori adı boş bırakılamaz.");
+            showFormStatus("Kategori adı boş bırakılamaz.", true);
             nameField.requestFocusInWindow();
             return;
         }
 
         try {
+            String feedback;
             if (selectedCategory == null) {
                 Category newCategory = new Category(0, name, description, imagePath);
                 categoryDAO.addCategory(newCategory);
-                showInfo("'" + name + "' kategorisi başarıyla eklendi.");
+                feedback = "'" + name + "' kategorisi eklendi ve vitrine yansıtıldı.";
             } else {
                 selectedCategory.setName(name);
                 selectedCategory.setDescription(description);
                 selectedCategory.setImagePath(imagePath);
                 categoryDAO.updateCategory(selectedCategory);
-                showInfo("'" + name + "' kategorisi başarıyla güncellendi.");
+                feedback = "'" + name + "' kategorisi güncellendi ve vitrine yansıtıldı.";
             }
 
             refreshData();
+            showFormStatus(feedback, false);
             notifyExternalListeners();
         } catch (IllegalArgumentException | SecurityException ex) {
-            showWarning(ex.getMessage());
+            showFormStatus(ex.getMessage(), true);
         } catch (RuntimeException ex) {
-            showError("İşlem sırasında bir hata oluştu: " + ex.getMessage());
+            showFormStatus("İşlem kaydedilemedi: " + ex.getMessage(), true);
         }
     }
 
     private void handleDelete() {
         if (!hasManagePermission()) {
-            showError("Kategori silme yetkiniz bulunmuyor.");
+            showFormStatus("Kategori silme yetkiniz bulunmuyor.", true);
             return;
         }
         if (selectedCategory == null) {
-            showWarning("Lütfen silmek için listeden bir kategori seçin.");
+            showFormStatus("Silmek için tablodan bir kategori seçin.", true);
             return;
         }
 
         int confirm = JOptionPane.showConfirmDialog(
                 this,
-                "'" + selectedCategory.getName() + "' kategorisini silmek istediğinize emin misiniz?",
-                "Kategori Silme Onayı",
+                "\"" + selectedCategory.getName() + "\" kategorisini silmek istediğinize emin misiniz?",
+                "Kategori Sil",
                 JOptionPane.YES_NO_OPTION,
                 JOptionPane.WARNING_MESSAGE
         );
@@ -371,18 +385,17 @@ public class AdminCategoryPanel extends JPanel {
         try {
             boolean deleted = categoryDAO.deleteCategory(selectedCategory.getId());
             if (!deleted) {
-                showWarning("Bu kategoriye bağlı ürünler bulunduğu için silinemez.\n"
-                        + "Önce ilgili ürünleri başka bir kategoriye taşıyın veya silin.");
+                showFormStatus("Bu kategoriye bağlı ürünler bulunduğu için silinemez.", true);
                 return;
             }
 
-            showInfo("Kategori başarıyla silindi.");
             refreshData();
+            showFormStatus("Kategori silindi ve mağaza vitrini güncellendi.", false);
             notifyExternalListeners();
         } catch (SecurityException ex) {
-            showWarning(ex.getMessage());
+            showFormStatus(ex.getMessage(), true);
         } catch (RuntimeException ex) {
-            showError("Kategori silinirken bir hata oluştu: " + ex.getMessage());
+            showFormStatus("Kategori silinemedi: " + ex.getMessage(), true);
         }
     }
 
@@ -391,26 +404,22 @@ public class AdminCategoryPanel extends JPanel {
         categoryTable.clearSelection();
         formTitleLabel.setText("Yeni Kategori Ekle");
         nameField.setText("");
-        imagePathField.setText("");
+        imageDropZone.clear();
         descriptionArea.setText("");
-        saveButton.setText("Kategori Ekle");
+        saveButton.setText("Kategori Kaydet");
         deleteButton.setEnabled(false);
-        updateImagePreview();
-    }
-
-    private void updateImagePreview() {
-        String path = imagePathField.getText().trim();
-        String fallback = nameField.getText().trim().isEmpty() ? "Görsel Önizleme" : nameField.getText().trim();
-        LunenComponents.setScaledImage(imagePreviewLabel, path, fallback, 260, 130);
+        showFormStatus(" ", false);
     }
 
     private void applyRoleRestrictions() {
         boolean canManage = hasManagePermission();
         nameField.setEditable(canManage);
-        imagePathField.setEditable(canManage);
+        imageDropZone.setEnabled(canManage);
         descriptionArea.setEditable(canManage);
         saveButton.setEnabled(canManage);
-        deleteButton.setEnabled(false);
+        if (!canManage) {
+            deleteButton.setEnabled(false);
+        }
     }
 
     private boolean hasManagePermission() {
@@ -423,23 +432,20 @@ public class AdminCategoryPanel extends JPanel {
         }
     }
 
+    public void setOnCategoryDataChanged(Runnable onCategoryDataChanged) {
+        this.onCategoryDataChanged = onCategoryDataChanged;
+    }
+
+    private void showFormStatus(String msg, boolean error) {
+        formStatusLabel.setForeground(error ? LunenTheme.DANGER : LunenTheme.SUCCESS);
+        formStatusLabel.setText(msg != null && !msg.isBlank() ? msg : " ");
+    }
+
     private JLabel createFieldLabel(String text) {
         JLabel lbl = new JLabel(text);
         lbl.setFont(LunenTheme.FONT_SMALL_BOLD);
-        lbl.setForeground(LunenTheme.TEXT_SECONDARY);
+        lbl.setForeground(LunenTheme.TEXT_PRIMARY);
         lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
         return lbl;
-    }
-
-    private void showInfo(String message) {
-        JOptionPane.showMessageDialog(this, message, "Bilgi", JOptionPane.INFORMATION_MESSAGE);
-    }
-
-    private void showWarning(String message) {
-        JOptionPane.showMessageDialog(this, message, "Uyarı", JOptionPane.WARNING_MESSAGE);
-    }
-
-    private void showError(String message) {
-        JOptionPane.showMessageDialog(this, message, "Hata", JOptionPane.ERROR_MESSAGE);
     }
 }

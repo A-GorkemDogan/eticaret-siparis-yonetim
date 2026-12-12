@@ -1,6 +1,7 @@
 package com.lunen.ui.theme;
 
 import com.lunen.model.Category;
+import com.lunen.security.SessionManager;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -62,7 +63,11 @@ public class LunenHeader extends JPanel {
     private final CardLayout authSlotLayout = new CardLayout();
     private final JPanel authSlot = new JPanel(authSlotLayout);
     private final JButton loginBtn;
+    private final JButton returnToAdminBtn;
+    private boolean guestMode = false;
+    private boolean staffPreviewMode = false;
     private Runnable onLoginClick;
+    private Runnable onReturnToAdminClick;
 
     private List<Category> currentCategories = new ArrayList<>();
     private List<String> currentBrands = new ArrayList<>();
@@ -226,16 +231,47 @@ public class LunenHeader extends JPanel {
             if (onLoginClick != null) onLoginClick.run();
         });
 
+        returnToAdminBtn = new JButton("Yönetim Paneline Dön", LunenIcons.grid(14, Color.WHITE)) {
+            private boolean hover = false;
+
+            {
+                addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override public void mouseEntered(java.awt.event.MouseEvent e) { hover = true; repaint(); }
+                    @Override public void mouseExited(java.awt.event.MouseEvent e) { hover = false; repaint(); }
+                });
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(hover ? LunenTheme.ACCENT.darker() : LunenTheme.ACCENT);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        returnToAdminBtn.setFont(LunenTheme.FONT_SMALL_BOLD);
+        returnToAdminBtn.setForeground(Color.WHITE);
+        returnToAdminBtn.setIconTextGap(7);
+        returnToAdminBtn.setOpaque(false);
+        returnToAdminBtn.setContentAreaFilled(false);
+        returnToAdminBtn.setBorderPainted(false);
+        returnToAdminBtn.setFocusPainted(false);
+        returnToAdminBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        returnToAdminBtn.setBorder(BorderFactory.createEmptyBorder(0, 14, 0, 16));
+        returnToAdminBtn.setPreferredSize(new Dimension(184, 36));
+        returnToAdminBtn.setMinimumSize(new Dimension(184, 36));
+        returnToAdminBtn.setMaximumSize(new Dimension(184, 36));
+        returnToAdminBtn.setToolTipText("Mağaza önizlemesinden çıkıp tam ekran Yönetim Paneline dön");
+        returnToAdminBtn.addActionListener(e -> {
+            if (onReturnToAdminClick != null) onReturnToAdminClick.run();
+        });
+
         authSlot.setOpaque(false);
         authSlot.add(profileBtn, "PROFILE");
         authSlot.add(loginBtn, "LOGIN");
         setGuestMode(false);
-
-        rightGroup.add(searchField);
-        rightGroup.add(Box.createHorizontalStrut(10));
-        rightGroup.add(cartCapsule);
-        rightGroup.add(Box.createHorizontalStrut(10));
-        rightGroup.add(authSlot);
 
         add(brandBtn);
         add(navPanel);
@@ -243,11 +279,36 @@ public class LunenHeader extends JPanel {
     }
 
     public void setGuestMode(boolean guest) {
-        authSlotLayout.show(authSlot, guest ? "LOGIN" : "PROFILE");
-        Dimension target = guest ? loginBtn.getPreferredSize() : profileBtn.getPreferredSize();
+        this.guestMode = guest;
+        this.staffPreviewMode = SessionManager.getInstance().isStaff();
+        rebuildRightActionGroup();
+    }
+
+    public void setStaffPreviewMode(boolean staffMode) {
+        this.staffPreviewMode = staffMode;
+        rebuildRightActionGroup();
+    }
+
+    private void rebuildRightActionGroup() {
+        boolean showStaffReturn = staffPreviewMode || SessionManager.getInstance().isStaff();
+
+        authSlotLayout.show(authSlot, guestMode ? "LOGIN" : "PROFILE");
+        Dimension target = guestMode ? loginBtn.getPreferredSize() : profileBtn.getPreferredSize();
         authSlot.setPreferredSize(target);
         authSlot.setMinimumSize(target);
         authSlot.setMaximumSize(target);
+
+        rightGroup.removeAll();
+        rightGroup.add(searchField);
+        rightGroup.add(Box.createHorizontalStrut(10));
+        if (showStaffReturn) {
+            rightGroup.add(returnToAdminBtn);
+        } else {
+            rightGroup.add(cartCapsule);
+            rightGroup.add(Box.createHorizontalStrut(10));
+            rightGroup.add(authSlot);
+        }
+
         authSlot.revalidate();
         rightGroup.revalidate();
         revalidate();
@@ -256,6 +317,10 @@ public class LunenHeader extends JPanel {
 
     public void setOnLoginClick(Runnable onLoginClick) {
         this.onLoginClick = onLoginClick;
+    }
+
+    public void setOnReturnToAdminClick(Runnable onReturnToAdminClick) {
+        this.onReturnToAdminClick = onReturnToAdminClick;
     }
 
     /**

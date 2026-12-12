@@ -61,7 +61,7 @@ public class BannerManagementPanel extends JPanel {
     private final JLabel formHeadingLabel;
     private final JTextField titleField;
     private final JTextField subtitleField;
-    private final JTextField imagePathField;
+    private final LunenImageDropZone imageDropZone;
     private final JComboBox<String> targetTypeCombo;
     private final JTextField targetIdField;
     private final JLabel targetIdHintLabel;
@@ -208,9 +208,9 @@ public class BannerManagementPanel extends JPanel {
         subtitleField = createInput("Kısa kampanya veya duyuru metni");
         addFormRow(formCard, subtitleField, r++, 0, 10);
 
-        addFormRow(formCard, createFieldLabel("Görsel Yolu (opsiyonel)"), r++, 0, 4);
-        imagePathField = createInput("Ör. images/banner_pc.png");
-        addFormRow(formCard, imagePathField, r++, 0, 10);
+        addFormRow(formCard, createFieldLabel("Banner Görseli (opsiyonel)"), r++, 0, 4);
+        imageDropZone = new LunenImageDropZone("banner", "Banner görselini sürükleyin veya seçin", 96);
+        addFormRow(formCard, imageDropZone, r++, 0, 10);
 
         // Yönlendirme Türü + Hedef ID yan yana
         JPanel targetRow = new JPanel(new GridLayout(1, 2, 10, 0));
@@ -359,7 +359,7 @@ public class BannerManagementPanel extends JPanel {
 
         titleField.setText(selected.getTitle() != null ? selected.getTitle() : "");
         subtitleField.setText(selected.getSubtitle() != null ? selected.getSubtitle() : "");
-        imagePathField.setText(selected.getImagePath() != null ? selected.getImagePath() : "");
+        imageDropZone.setImagePath(selected.getImagePath());
         targetTypeCombo.setSelectedItem(selected.getTargetType());
         targetIdField.setText(selected.getTargetId() != null ? String.valueOf(selected.getTargetId()) : "");
         orderSpinner.setValue(Math.max(0, selected.getDisplayOrder()));
@@ -385,7 +385,7 @@ public class BannerManagementPanel extends JPanel {
         saveBtn.setText("Banner Kaydet");
         titleField.setText("");
         subtitleField.setText("");
-        imagePathField.setText("");
+        imageDropZone.clear();
         targetTypeCombo.setSelectedItem(Banner.TARGET_NONE);
         targetIdField.setText("");
         orderSpinner.setValue(currentBanners.size() + 1);
@@ -416,7 +416,7 @@ public class BannerManagementPanel extends JPanel {
     private void handleSave() {
         String title = titleField.getText().trim();
         String subtitle = subtitleField.getText().trim();
-        String imagePath = imagePathField.getText().trim();
+        String imagePath = imageDropZone.getImagePath();
         String targetType = (String) targetTypeCombo.getSelectedItem();
         int displayOrder = ((Number) orderSpinner.getValue()).intValue();
         boolean active = activeCheckBox.isSelected();

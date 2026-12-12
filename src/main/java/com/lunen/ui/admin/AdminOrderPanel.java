@@ -14,6 +14,7 @@ import com.lunen.security.Permission;
 import com.lunen.security.SessionManager;
 import com.lunen.ui.theme.LunenComponents;
 import com.lunen.ui.theme.LunenTheme;
+import com.lunen.ui.theme.ResponsiveWrapPanel;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -25,20 +26,17 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JSplitPane;
-import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
-import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GridLayout;
 import java.util.ArrayList;
 import java.util.List;
@@ -50,17 +48,20 @@ import java.util.regex.Pattern;
 public class AdminOrderPanel extends JPanel {
 
     private static final Pattern ISO_DATE_PATTERN = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+    private static final String SUBTAB_DETAIL = "DETAIL";
+    private static final String SUBTAB_HISTORY = "HISTORY";
+    private static final String SUBTAB_ALERTS = "ALERTS";
 
     private final OrderDAO orderDAO;
     private final NotificationDAO notificationDAO;
     private final OrderSubject orderSubject;
-    private final Runnable onOrderDataChanged;
+    private Runnable onOrderDataChanged;
 
     private List<Order> currentOrders = new ArrayList<>();
     private Order selectedOrder;
 
-    // Üst filtre çubuğu
-    private final JLabel countLabel;
+    // Sol kart başlığı ve filtre bileşenleri
+    private final JLabel countTitleLabel;
     private final JTextField customerSearchField;
     private final JComboBox<StatusFilterItem> statusFilterCombo;
     private final JTextField startDateField;
@@ -70,10 +71,10 @@ public class AdminOrderPanel extends JPanel {
     private final DefaultTableModel orderTableModel;
     private final JTable orderTable;
 
-    // Sağ sekmeler
-    private final JTabbedPane rightTabs;
+    // Sağ segmentli alt sekmeler
+    private final AdminUiSupport.SegmentedSubTabs rightTabs;
 
-    // Sekme 1: Sipariş Detayı & State Kontrolleri
+    // Alt Sekme 1: Sipariş Detayı & State Kontrolleri
     private final JLabel detailHeaderLabel;
     private final JPanel statusBadgeSlot;
     private final JLabel customerInfoLabel;
@@ -91,64 +92,66 @@ public class AdminOrderPanel extends JPanel {
     private final JLabel stateHintLabel;
     private final JButton nextStateButton;
     private final JButton cancelOrderButton;
+    private final JLabel formStatusLabel;
 
-    // Sekme 2: Durum Geçmişi (Audit Log)
+    // Alt Sekme 2: Durum Geçmişi (Audit Log)
     private final JLabel historyHeaderLabel;
     private final DefaultTableModel historyTableModel;
     private final JTable historyTable;
 
-    // Sekme 3: Kritik Stok Uyarıları (<10)
+    // Alt Sekme 3: Kritik Stok Uyarıları (<10)
     private final DefaultTableModel alertTableModel;
     private final JTable alertTable;
 
     public AdminOrderPanel() {
-        this(null);
+        this(new OrderDAO(), new NotificationDAO(), OrderSubject.createDefault(), null);
     }
 
     public AdminOrderPanel(Runnable onOrderDataChanged) {
-        this.orderDAO = new OrderDAO();
-        this.notificationDAO = new NotificationDAO();
-        this.orderSubject = OrderSubject.createDefault();
+        this(new OrderDAO(), new NotificationDAO(), OrderSubject.createDefault(), onOrderDataChanged);
+    }
+
+    public AdminOrderPanel(OrderDAO orderDAO, NotificationDAO notificationDAO,
+                           OrderSubject orderSubject, Runnable onOrderDataChanged) {
+        super(new BorderLayout());
+        this.orderDAO = orderDAO != null ? orderDAO : new OrderDAO();
+        this.notificationDAO = notificationDAO != null ? notificationDAO : new NotificationDAO();
+        this.orderSubject = orderSubject != null ? orderSubject : OrderSubject.createDefault();
         this.onOrderDataChanged = onOrderDataChanged;
+        setOpaque(false);
 
-        setLayout(new BorderLayout(0, 14));
-        setBackground(LunenTheme.BG_PAGE);
-        setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
+        // =====================================================================
+        // SOL KART: SİPARİŞ FİLTRELERİ VE SİPARİŞ TABLOSU
+        // =====================================================================
+        JPanel leftCard = LunenComponents.createCardPanel(new BorderLayout(0, 12), 22);
 
-        // 1. Üst Başlık ve Filtre Şeridi
-        JPanel topSection = new JPanel(new BorderLayout(0, 10));
-        topSection.setOpaque(false);
+        JPanel leftTopBlock = new JPanel(new BorderLayout(0, 10));
+        leftTopBlock.setOpaque(false);
 
-        JPanel titleRow = new JPanel(new BorderLayout());
-        titleRow.setOpaque(false);
+        JPanel leftHeader = new JPanel(new BorderLayout(10, 0));
+        leftHeader.setOpaque(false);
 
-        JPanel titleBox = new JPanel();
-        titleBox.setOpaque(false);
-        titleBox.setLayout(new BoxLayout(titleBox, BoxLayout.Y_AXIS));
-
-        JLabel pageTitle = new JLabel("Sipariş & Operasyon Yönetimi");
-        pageTitle.setFont(LunenTheme.FONT_H2);
-        pageTitle.setForeground(LunenTheme.TEXT_PRIMARY);
-
-        countLabel = new JLabel("Toplam 0 sipariş");
-        countLabel.setFont(LunenTheme.FONT_SMALL);
-        countLabel.setForeground(LunenTheme.TEXT_SECONDARY);
-
-        titleBox.add(pageTitle);
-        titleBox.add(Box.createVerticalStrut(2));
-        titleBox.add(countLabel);
+        countTitleLabel = new JLabel("Sipariş & Operasyonlar");
+        countTitleLabel.setFont(LunenTheme.FONT_H2);
+        countTitleLabel.setForeground(LunenTheme.TEXT_PRIMARY);
 
         JButton refreshBtn = LunenComponents.createSecondaryButton("Tümünü Yenile");
         refreshBtn.addActionListener(e -> refreshData());
 
-        titleRow.add(titleBox, BorderLayout.WEST);
-        titleRow.add(refreshBtn, BorderLayout.EAST);
+        leftHeader.add(countTitleLabel, BorderLayout.WEST);
+        leftHeader.add(refreshBtn, BorderLayout.EAST);
 
-        // Filtre kartı
-        JPanel filterCard = LunenComponents.createCardPanel(new FlowLayout(FlowLayout.LEFT, 10, 6), 8);
+        // Akışkan filtre şeridi
+        ResponsiveWrapPanel filterBar = new ResponsiveWrapPanel(FlowLayout.LEFT, 8, 6);
+        filterBar.setOpaque(true);
+        filterBar.setBackground(LunenTheme.BG_SUBTLE);
+        filterBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(LunenTheme.BORDER, 1, true),
+                BorderFactory.createEmptyBorder(6, 6, 6, 6)
+        ));
 
         customerSearchField = LunenComponents.createTextField("Müşteri, e-posta veya #ID...");
-        customerSearchField.setPreferredSize(new Dimension(210, 36));
+        customerSearchField.setPreferredSize(new Dimension(185, 34));
         customerSearchField.addActionListener(e -> handleFilter());
 
         DefaultComboBoxModel<StatusFilterItem> statusModel = new DefaultComboBoxModel<>();
@@ -158,35 +161,36 @@ public class AdminOrderPanel extends JPanel {
         }
         statusFilterCombo = new JComboBox<>(statusModel);
         statusFilterCombo.setFont(LunenTheme.FONT_BODY);
-        statusFilterCombo.setPreferredSize(new Dimension(155, 36));
+        statusFilterCombo.setPreferredSize(new Dimension(145, 34));
 
         startDateField = LunenComponents.createTextField("Başlangıç (YYYY-AA-GG)");
-        startDateField.setPreferredSize(new Dimension(160, 36));
+        startDateField.setPreferredSize(new Dimension(150, 34));
         startDateField.addActionListener(e -> handleFilter());
 
         endDateField = LunenComponents.createTextField("Bitiş (YYYY-AA-GG)");
-        endDateField.setPreferredSize(new Dimension(150, 36));
+        endDateField.setPreferredSize(new Dimension(140, 34));
         endDateField.addActionListener(e -> handleFilter());
 
         JButton filterBtn = LunenComponents.createPrimaryButton("Filtrele");
+        filterBtn.setBorder(BorderFactory.createEmptyBorder(8, 14, 8, 14));
         filterBtn.addActionListener(e -> handleFilter());
 
         JButton clearFilterBtn = LunenComponents.createSecondaryButton("Temizle");
+        clearFilterBtn.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(LunenTheme.BORDER_STRONG, 1, true),
+                BorderFactory.createEmptyBorder(7, 12, 7, 12)
+        ));
         clearFilterBtn.addActionListener(e -> handleClearFilters());
 
-        filterCard.add(customerSearchField);
-        filterCard.add(statusFilterCombo);
-        filterCard.add(startDateField);
-        filterCard.add(endDateField);
-        filterCard.add(filterBtn);
-        filterCard.add(clearFilterBtn);
+        filterBar.add(customerSearchField);
+        filterBar.add(statusFilterCombo);
+        filterBar.add(startDateField);
+        filterBar.add(endDateField);
+        filterBar.add(filterBtn);
+        filterBar.add(clearFilterBtn);
 
-        topSection.add(titleRow, BorderLayout.NORTH);
-        topSection.add(filterCard, BorderLayout.CENTER);
-        add(topSection, BorderLayout.NORTH);
-
-        // 2. Sol Kart: Sipariş Tablosu
-        JPanel leftCard = LunenComponents.createCardPanel(new BorderLayout(0, 10), 16);
+        leftTopBlock.add(leftHeader, BorderLayout.NORTH);
+        leftTopBlock.add(filterBar, BorderLayout.CENTER);
 
         orderTableModel = new DefaultTableModel(
                 new Object[]{"#", "Müşteri", "Tarih", "Ödeme", "Toplam", "Durum"}, 0
@@ -202,11 +206,12 @@ public class AdminOrderPanel extends JPanel {
         orderTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         orderTable.setAutoCreateRowSorter(true);
         orderTable.getColumnModel().getColumn(0).setMaxWidth(55);
-        orderTable.getColumnModel().getColumn(1).setPreferredWidth(155);
-        orderTable.getColumnModel().getColumn(2).setPreferredWidth(130);
-        orderTable.getColumnModel().getColumn(3).setPreferredWidth(65);
+        orderTable.getColumnModel().getColumn(0).setCellRenderer(AdminUiSupport.centeredCellRenderer());
+        orderTable.getColumnModel().getColumn(1).setPreferredWidth(150);
+        orderTable.getColumnModel().getColumn(2).setPreferredWidth(128);
+        orderTable.getColumnModel().getColumn(3).setPreferredWidth(68);
         orderTable.getColumnModel().getColumn(4).setPreferredWidth(100);
-        orderTable.getColumnModel().getColumn(5).setPreferredWidth(120);
+        orderTable.getColumnModel().getColumn(5).setPreferredWidth(124);
         orderTable.getColumnModel().getColumn(5).setCellRenderer(new OrderStatusCellRenderer());
 
         orderTable.getSelectionModel().addListSelectionListener(e -> {
@@ -215,27 +220,36 @@ public class AdminOrderPanel extends JPanel {
             }
         });
 
-        JScrollPane orderScroll = LunenComponents.createCleanScrollPane(orderTable);
+        JScrollPane orderScroll = new JScrollPane(orderTable);
+        orderScroll.setColumnHeaderView(orderTable.getTableHeader());
+        orderScroll.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER));
         orderScroll.getViewport().setBackground(LunenTheme.BG_CARD);
+        orderScroll.setPreferredSize(new Dimension(480, 380));
+
+        JLabel selectionHint = new JLabel("Sipariş kalemlerini ve durum geçişlerini yönetmek için tablodan bir sipariş seçin.");
+        selectionHint.setFont(LunenTheme.FONT_SMALL);
+        selectionHint.setForeground(LunenTheme.TEXT_MUTED);
+
+        leftCard.add(leftTopBlock, BorderLayout.NORTH);
         leftCard.add(orderScroll, BorderLayout.CENTER);
+        leftCard.add(selectionHint, BorderLayout.SOUTH);
 
-        // 3. Sağ Kart: 3 Sekmeli Detay, Geçmiş ve Stok Uyarıları
-        JPanel rightCard = LunenComponents.createCardPanel(new BorderLayout(), 12);
-        rightCard.setMinimumSize(new Dimension(450, 480));
+        // =====================================================================
+        // SAĞ KART: DETAY & STATE GEÇİŞLERİ | DENETİM İZİ | KRİTİK STOK UYARILARI
+        // =====================================================================
+        JPanel rightCard = LunenComponents.createCardPanel(new BorderLayout(0, 8), 22);
+        rightTabs = new AdminUiSupport.SegmentedSubTabs();
 
-        rightTabs = new JTabbedPane();
-        rightTabs.setFont(LunenTheme.FONT_BODY_BOLD);
-
-        // --- SEKME 1: SİPARİŞ DETAYI & DURUM YÖNETİMİ ---
+        // --- ALT SEKME 1: SİPARİŞ DETAYI & STATE YÖNETİMİ ---
         JPanel detailContent = new JPanel();
         detailContent.setOpaque(false);
         detailContent.setLayout(new BoxLayout(detailContent, BoxLayout.Y_AXIS));
-        detailContent.setBorder(BorderFactory.createEmptyBorder(12, 10, 14, 10));
+        detailContent.setBorder(BorderFactory.createEmptyBorder(4, 2, 8, 4));
 
         JPanel detailTopRow = new JPanel(new BorderLayout(8, 0));
         detailTopRow.setOpaque(false);
         detailTopRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        detailTopRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+        detailTopRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
 
         detailHeaderLabel = new JLabel("Listeden bir sipariş seçin");
         detailHeaderLabel.setFont(LunenTheme.FONT_H3);
@@ -247,7 +261,6 @@ public class AdminOrderPanel extends JPanel {
         detailTopRow.add(detailHeaderLabel, BorderLayout.WEST);
         detailTopRow.add(statusBadgeSlot, BorderLayout.EAST);
 
-        // Bilgi özeti kutusu
         JPanel infoBox = new JPanel();
         infoBox.setOpaque(true);
         infoBox.setBackground(LunenTheme.BG_SUBTLE);
@@ -257,7 +270,7 @@ public class AdminOrderPanel extends JPanel {
                 BorderFactory.createEmptyBorder(10, 12, 10, 12)
         ));
         infoBox.setAlignmentX(Component.LEFT_ALIGNMENT);
-        infoBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, 120));
+        infoBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, 118));
 
         customerInfoLabel = createInfoLine("Müşteri: -");
         paymentInfoLabel = createInfoLine("Ödeme: -");
@@ -269,7 +282,6 @@ public class AdminOrderPanel extends JPanel {
         infoBox.add(Box.createVerticalStrut(4));
         infoBox.add(addressInfoLabel);
 
-        // Sipariş notu
         orderNoteArea = new JTextArea(2, 20);
         orderNoteArea.setEditable(false);
         orderNoteArea.setFont(LunenTheme.FONT_SMALL);
@@ -282,9 +294,8 @@ public class AdminOrderPanel extends JPanel {
         JScrollPane noteScroll = new JScrollPane(orderNoteArea);
         noteScroll.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER, 1, true));
         noteScroll.setAlignmentX(Component.LEFT_ALIGNMENT);
-        noteScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+        noteScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 58));
 
-        // Sipariş kalemleri tablosu
         itemTableModel = new DefaultTableModel(
                 new Object[]{"Ürün", "Varyant", "Paket", "Adet", "Birim Fiyat", "Tutar"}, 0
         ) {
@@ -298,20 +309,21 @@ public class AdminOrderPanel extends JPanel {
         LunenComponents.styleTable(itemTable);
         itemTable.setRowHeight(32);
         itemTable.getColumnModel().getColumn(0).setPreferredWidth(145);
-        itemTable.getColumnModel().getColumn(1).setPreferredWidth(100);
+        itemTable.getColumnModel().getColumn(1).setPreferredWidth(95);
         itemTable.getColumnModel().getColumn(2).setPreferredWidth(85);
         itemTable.getColumnModel().getColumn(3).setMaxWidth(50);
+        itemTable.getColumnModel().getColumn(3).setCellRenderer(AdminUiSupport.centeredCellRenderer());
         itemTable.getColumnModel().getColumn(4).setPreferredWidth(85);
         itemTable.getColumnModel().getColumn(5).setPreferredWidth(90);
 
-        JScrollPane itemScroll = LunenComponents.createCleanScrollPane(itemTable);
+        JScrollPane itemScroll = new JScrollPane(itemTable);
+        itemScroll.setColumnHeaderView(itemTable.getTableHeader());
         itemScroll.getViewport().setBackground(LunenTheme.BG_CARD);
-        itemScroll.setPreferredSize(new Dimension(420, 150));
-        itemScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 175));
+        itemScroll.setPreferredSize(new Dimension(420, 148));
+        itemScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 170));
         itemScroll.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER, 1, true));
         itemScroll.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        // Finansal özet kartı
         JPanel totalsPanel = new JPanel(new GridLayout(3, 2, 8, 4));
         totalsPanel.setOpaque(true);
         totalsPanel.setBackground(LunenTheme.BG_SUBTLE);
@@ -333,7 +345,6 @@ public class AdminOrderPanel extends JPanel {
         totalsPanel.add(createFieldLabel("Genel Toplam:"));
         totalsPanel.add(totalValueLabel);
 
-        // State Deseni Aksiyon Kutusu
         JPanel stateActionBox = new JPanel();
         stateActionBox.setOpaque(false);
         stateActionBox.setLayout(new BoxLayout(stateActionBox, BoxLayout.Y_AXIS));
@@ -347,7 +358,7 @@ public class AdminOrderPanel extends JPanel {
         JPanel stateBtnRow = new JPanel(new GridLayout(1, 2, 10, 0));
         stateBtnRow.setOpaque(false);
         stateBtnRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        stateBtnRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        stateBtnRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
 
         nextStateButton = LunenComponents.createPrimaryButton("Sonraki Aşamaya Geç");
         nextStateButton.setEnabled(false);
@@ -365,7 +376,7 @@ public class AdminOrderPanel extends JPanel {
         stateActionBox.add(stateBtnRow);
 
         detailContent.add(detailTopRow);
-        detailContent.add(Box.createVerticalStrut(10));
+        detailContent.add(Box.createVerticalStrut(8));
         detailContent.add(infoBox);
         detailContent.add(Box.createVerticalStrut(8));
         detailContent.add(createFieldLabel("Sipariş Notu"));
@@ -382,12 +393,11 @@ public class AdminOrderPanel extends JPanel {
 
         JScrollPane tab1Scroll = LunenComponents.createCleanScrollPane(detailContent);
         tab1Scroll.getViewport().setBackground(LunenTheme.BG_CARD);
-        rightTabs.addTab("1. Sipariş Detayı", tab1Scroll);
+        rightTabs.addSubTab(SUBTAB_DETAIL, "Sipariş Detayı", tab1Scroll);
 
-        // --- SEKME 2: DURUM GEÇMİŞİ (AUDIT LOG) ---
+        // --- ALT SEKME 2: DURUM GEÇMİŞİ (AUDIT LOG) ---
         JPanel historyTab = new JPanel(new BorderLayout(0, 10));
-        historyTab.setBackground(LunenTheme.BG_CARD);
-        historyTab.setBorder(BorderFactory.createEmptyBorder(12, 10, 12, 10));
+        historyTab.setOpaque(false);
 
         historyHeaderLabel = new JLabel("Durum geçmişini görmek için bir sipariş seçin.");
         historyHeaderLabel.setFont(LunenTheme.FONT_BODY_BOLD);
@@ -409,19 +419,20 @@ public class AdminOrderPanel extends JPanel {
         historyTable.getColumnModel().getColumn(2).setPreferredWidth(115);
         historyTable.getColumnModel().getColumn(3).setPreferredWidth(130);
 
-        JScrollPane historyScroll = LunenComponents.createCleanScrollPane(historyTable);
+        JScrollPane historyScroll = new JScrollPane(historyTable);
+        historyScroll.setColumnHeaderView(historyTable.getTableHeader());
+        historyScroll.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER));
         historyScroll.getViewport().setBackground(LunenTheme.BG_CARD);
 
         historyTab.add(historyHeaderLabel, BorderLayout.NORTH);
         historyTab.add(historyScroll, BorderLayout.CENTER);
-        rightTabs.addTab("2. Durum Geçmişi", historyTab);
+        rightTabs.addSubTab(SUBTAB_HISTORY, "Durum Geçmişi", historyTab);
 
-        // --- SEKME 3: KRİTİK STOK UYARILARI (<10) ---
+        // --- ALT SEKME 3: KRİTİK STOK UYARILARI (<10) ---
         JPanel alertsTab = new JPanel(new BorderLayout(0, 10));
-        alertsTab.setBackground(LunenTheme.BG_CARD);
-        alertsTab.setBorder(BorderFactory.createEmptyBorder(12, 10, 12, 10));
+        alertsTab.setOpaque(false);
 
-        JPanel alertsHeader = new JPanel(new BorderLayout());
+        JPanel alertsHeader = new JPanel(new BorderLayout(8, 0));
         alertsHeader.setOpaque(false);
 
         JLabel alertsTitle = new JLabel("Stok Eşiği Altına (<10) Düşen Ürün Uyarıları");
@@ -447,37 +458,40 @@ public class AdminOrderPanel extends JPanel {
         LunenComponents.styleTable(alertTable);
         alertTable.getColumnModel().getColumn(0).setPreferredWidth(135);
         alertTable.getColumnModel().getColumn(1).setMaxWidth(80);
+        alertTable.getColumnModel().getColumn(1).setCellRenderer(AdminUiSupport.centeredCellRenderer());
         alertTable.getColumnModel().getColumn(2).setPreferredWidth(320);
 
-        JScrollPane alertScroll = LunenComponents.createCleanScrollPane(alertTable);
+        JScrollPane alertScroll = new JScrollPane(alertTable);
+        alertScroll.setColumnHeaderView(alertTable.getTableHeader());
+        alertScroll.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER));
         alertScroll.getViewport().setBackground(LunenTheme.BG_CARD);
 
         alertsTab.add(alertsHeader, BorderLayout.NORTH);
         alertsTab.add(alertScroll, BorderLayout.CENTER);
-        rightTabs.addTab("3. Stok Uyarıları", alertsTab);
+        rightTabs.addSubTab(SUBTAB_ALERTS, "Stok Uyarıları", alertsTab);
+
+        formStatusLabel = new JLabel(" ");
+        formStatusLabel.setFont(LunenTheme.FONT_SMALL_BOLD);
+        formStatusLabel.setForeground(LunenTheme.SUCCESS);
 
         rightCard.add(rightTabs, BorderLayout.CENTER);
+        rightCard.add(formStatusLabel, BorderLayout.SOUTH);
 
-        // Responsive SplitPane
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftCard, rightCard);
-        splitPane.setResizeWeight(0.50);
-        splitPane.setDividerSize(10);
-        splitPane.setBorder(BorderFactory.createEmptyBorder());
-        splitPane.setOpaque(false);
-        splitPane.setContinuousLayout(true);
-
-        add(splitPane, BorderLayout.CENTER);
-
-        refreshData();
+        AdminUiSupport.AdminWorkspaceSplit split = new AdminUiSupport.AdminWorkspaceSplit(
+                leftCard, rightCard, 0.52, 0.48, 920, 20, 560
+        );
+        add(split, BorderLayout.CENTER);
     }
 
     public void refreshData() {
+        showStatus(" ", false);
         Integer keepOrderId = selectedOrder != null ? selectedOrder.getId() : null;
         loadFilteredOrders(keepOrderId);
         refreshStockAlerts();
     }
 
     private void handleFilter() {
+        showStatus(" ", false);
         loadFilteredOrders(selectedOrder != null ? selectedOrder.getId() : null);
     }
 
@@ -486,12 +500,13 @@ public class AdminOrderPanel extends JPanel {
         statusFilterCombo.setSelectedIndex(0);
         startDateField.setText("");
         endDateField.setText("");
+        showStatus(" ", false);
         loadFilteredOrders(null);
     }
 
     private void loadFilteredOrders(Integer keepOrderId) {
         if (!hasOrderPermission()) {
-            countLabel.setText("Sipariş görüntüleme yetkiniz bulunmuyor.");
+            countTitleLabel.setText("Sipariş & Operasyonlar (Yetkisiz)");
             orderTableModel.setRowCount(0);
             clearOrderDetail();
             return;
@@ -504,12 +519,12 @@ public class AdminOrderPanel extends JPanel {
         String endDate = endDateField.getText().trim();
 
         if (!startDate.isEmpty() && !ISO_DATE_PATTERN.matcher(startDate).matches()) {
-            showWarning("Başlangıç tarihi YYYY-AA-GG formatında olmalıdır (ör. 2026-12-01).");
+            showStatus("Başlangıç tarihi YYYY-AA-GG formatında olmalıdır (ör. 2026-12-01).", true);
             startDateField.requestFocusInWindow();
             return;
         }
         if (!endDate.isEmpty() && !ISO_DATE_PATTERN.matcher(endDate).matches()) {
-            showWarning("Bitiş tarihi YYYY-AA-GG formatında olmalıdır (ör. 2026-12-31).");
+            showStatus("Bitiş tarihi YYYY-AA-GG formatında olmalıdır (ör. 2026-12-31).", true);
             endDateField.requestFocusInWindow();
             return;
         }
@@ -534,7 +549,7 @@ public class AdminOrderPanel extends JPanel {
                 });
             }
 
-            countLabel.setText("Toplam " + currentOrders.size() + " sipariş listeleniyor");
+            countTitleLabel.setText("Sipariş & Operasyonlar (" + currentOrders.size() + ")");
 
             if (keepOrderId != null) {
                 reselectOrderById(keepOrderId);
@@ -543,9 +558,9 @@ public class AdminOrderPanel extends JPanel {
             }
 
         } catch (SecurityException ex) {
-            showWarning(ex.getMessage());
+            showStatus(ex.getMessage(), true);
         } catch (RuntimeException ex) {
-            showError("Siparişler yüklenirken hata oluştu: " + ex.getMessage());
+            showStatus("Siparişler yüklenemedi: " + ex.getMessage(), true);
         }
     }
 
@@ -565,7 +580,7 @@ public class AdminOrderPanel extends JPanel {
     }
 
     private void populateOrderDetail(Order order) {
-        detailHeaderLabel.setText("Sipariş #" + order.getId() + " (" + safeText(order.getCreatedAt(), "-") + ")");
+        detailHeaderLabel.setText("Sipariş #" + order.getId() + " · " + safeText(order.getCreatedAt(), "-"));
 
         statusBadgeSlot.removeAll();
         statusBadgeSlot.add(LunenComponents.createStatusBadge(order.getStatus()));
@@ -589,7 +604,6 @@ public class AdminOrderPanel extends JPanel {
 
         orderNoteArea.setText(safeText(order.getOrderNote(), "Müşteri sipariş notu bırakmamış."));
 
-        // Kalemler tablosu
         itemTableModel.setRowCount(0);
         List<OrderItem> items = order.getItems() != null && !order.getItems().isEmpty()
                 ? order.getItems()
@@ -650,7 +664,7 @@ public class AdminOrderPanel extends JPanel {
                     + "); durum değişikliği yapılamaz.");
         } else {
             stateHintLabel.setText("Mevcut durum: " + order.getStatus().getDisplayName()
-                    + " — State deseni üzerinden geçerli aksiyonlar aktif edildi.");
+                    + " — State deseni üzerinden geçerli aksiyonlar etkinleştirildi.");
         }
     }
 
@@ -677,20 +691,18 @@ public class AdminOrderPanel extends JPanel {
                     OrderSubject.EVENT_STATUS_CHANGED
             );
 
-            showInfo("Sipariş #" + selectedOrder.getId() + " durumu '"
-                    + newStatus.getDisplayName() + "' olarak güncellendi.");
-
             int keepId = selectedOrder.getId();
             loadFilteredOrders(keepId);
             refreshStockAlerts();
+            showStatus("Sipariş #" + keepId + " durumu '" + newStatus.getDisplayName() + "' olarak güncellendi.", false);
             notifyExternalListeners();
 
         } catch (IllegalStateException | SecurityException ex) {
             selectedOrder.setStatus(oldStatus);
-            showWarning(ex.getMessage());
+            showStatus(ex.getMessage(), true);
         } catch (RuntimeException ex) {
             selectedOrder.setStatus(oldStatus);
-            showError("Durum güncellenirken hata oluştu: " + ex.getMessage());
+            showStatus("Durum güncellenemedi: " + ex.getMessage(), true);
         }
     }
 
@@ -729,19 +741,18 @@ public class AdminOrderPanel extends JPanel {
                     OrderSubject.EVENT_ORDER_CANCELLED
             );
 
-            showInfo("Sipariş #" + selectedOrder.getId() + " iptal edildi ve ürün stokları geri yüklendi.");
-
             int keepId = selectedOrder.getId();
             loadFilteredOrders(keepId);
             refreshStockAlerts();
+            showStatus("Sipariş #" + keepId + " iptal edildi ve ürün stokları iade edildi.", false);
             notifyExternalListeners();
 
         } catch (IllegalStateException | SecurityException ex) {
             selectedOrder.setStatus(oldStatus);
-            showWarning(ex.getMessage());
+            showStatus(ex.getMessage(), true);
         } catch (RuntimeException ex) {
             selectedOrder.setStatus(oldStatus);
-            showError("Sipariş iptal edilirken hata oluştu: " + ex.getMessage());
+            showStatus("Sipariş iptal edilemedi: " + ex.getMessage(), true);
         }
     }
 
@@ -766,14 +777,14 @@ public class AdminOrderPanel extends JPanel {
                 });
             }
         } catch (RuntimeException ex) {
-            showError("Durum geçmişi yüklenemedi: " + ex.getMessage());
+            showStatus("Durum geçmişi yüklenemedi: " + ex.getMessage(), true);
         }
     }
 
     public void refreshStockAlerts() {
         alertTableModel.setRowCount(0);
         if (!hasAlertPermission()) {
-            rightTabs.setTitleAt(2, "3. Stok Uyarıları");
+            rightTabs.setSubTabTitle(SUBTAB_ALERTS, "Stok Uyarıları");
             return;
         }
 
@@ -786,17 +797,13 @@ public class AdminOrderPanel extends JPanel {
                         alert.getMessage()
                 });
             }
-            rightTabs.setTitleAt(2, alerts.isEmpty()
-                    ? "3. Stok Uyarıları"
-                    : "3. Stok Uyarıları (" + alerts.size() + ")");
+            rightTabs.setSubTabTitle(SUBTAB_ALERTS, alerts.isEmpty()
+                    ? "Stok Uyarıları"
+                    : "Stok Uyarıları (" + alerts.size() + ")");
         } catch (RuntimeException ex) {
-            showError("Stok uyarıları yüklenemedi: " + ex.getMessage());
+            showStatus("Stok uyarıları yüklenemedi: " + ex.getMessage(), true);
         }
     }
-
-    // =========================================================================
-    // YARDIMCI METOTLAR
-    // =========================================================================
 
     private void clearOrderDetail() {
         selectedOrder = null;
@@ -853,6 +860,15 @@ public class AdminOrderPanel extends JPanel {
         }
     }
 
+    public void setOnOrderDataChanged(Runnable onOrderDataChanged) {
+        this.onOrderDataChanged = onOrderDataChanged;
+    }
+
+    private void showStatus(String message, boolean error) {
+        formStatusLabel.setForeground(error ? LunenTheme.DANGER : LunenTheme.SUCCESS);
+        formStatusLabel.setText(message != null && !message.isBlank() ? message : " ");
+    }
+
     private String formatStatusName(String rawStatus, String fallback) {
         if (rawStatus == null || rawStatus.isBlank()) {
             return fallback;
@@ -871,7 +887,7 @@ public class AdminOrderPanel extends JPanel {
     private JLabel createFieldLabel(String text) {
         JLabel lbl = new JLabel(text);
         lbl.setFont(LunenTheme.FONT_SMALL_BOLD);
-        lbl.setForeground(LunenTheme.TEXT_SECONDARY);
+        lbl.setForeground(LunenTheme.TEXT_PRIMARY);
         lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
         return lbl;
     }
@@ -884,23 +900,11 @@ public class AdminOrderPanel extends JPanel {
         return lbl;
     }
 
-    private JLabel createRightAlignedLabel(String text, java.awt.Font font) {
+    private JLabel createRightAlignedLabel(String text, Font font) {
         JLabel lbl = new JLabel(text, SwingConstants.RIGHT);
         lbl.setFont(font);
         lbl.setForeground(LunenTheme.TEXT_PRIMARY);
         return lbl;
-    }
-
-    private void showInfo(String message) {
-        JOptionPane.showMessageDialog(this, message, "Bilgi", JOptionPane.INFORMATION_MESSAGE);
-    }
-
-    private void showWarning(String message) {
-        JOptionPane.showMessageDialog(this, message, "Uyarı", JOptionPane.WARNING_MESSAGE);
-    }
-
-    private void showError(String message) {
-        JOptionPane.showMessageDialog(this, message, "Hata", JOptionPane.ERROR_MESSAGE);
     }
 
     private static final class StatusFilterItem {
@@ -918,45 +922,20 @@ public class AdminOrderPanel extends JPanel {
         }
     }
 
-    private static final class OrderStatusCellRenderer extends DefaultTableCellRenderer {
+    private static final class OrderStatusCellRenderer extends AdminUiSupport.PillBadgeCellRenderer {
         @Override
-        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
-                                                       boolean hasFocus, int row, int column) {
-            JLabel lbl = (JLabel) super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-            lbl.setHorizontalAlignment(SwingConstants.CENTER);
-            lbl.setFont(LunenTheme.FONT_SMALL_BOLD);
-
+        protected BadgeStyle resolveStyle(Object value) {
             if (value instanceof OrderStatus status) {
-                lbl.setText(status.getDisplayName());
-                if (!isSelected) {
-                    switch (status) {
-                        case CREATED -> {
-                            lbl.setBackground(LunenTheme.BG_SUBTLE);
-                            lbl.setForeground(LunenTheme.TEXT_PRIMARY);
-                        }
-                        case APPROVED, SHIPPED -> {
-                            lbl.setBackground(LunenTheme.INFO_SOFT);
-                            lbl.setForeground(LunenTheme.INFO);
-                        }
-                        case PREPARING -> {
-                            lbl.setBackground(LunenTheme.WARNING_SOFT);
-                            lbl.setForeground(LunenTheme.WARNING);
-                        }
-                        case DELIVERED -> {
-                            lbl.setBackground(LunenTheme.SUCCESS_SOFT);
-                            lbl.setForeground(LunenTheme.SUCCESS);
-                        }
-                        case CANCELLED -> {
-                            lbl.setBackground(LunenTheme.DANGER_SOFT);
-                            lbl.setForeground(LunenTheme.DANGER);
-                        }
-                    }
-                }
-            } else if (!isSelected) {
-                lbl.setBackground(Color.WHITE);
-                lbl.setForeground(LunenTheme.TEXT_PRIMARY);
+                return switch (status) {
+                    case CREATED -> new BadgeStyle(status.getDisplayName(), LunenTheme.BG_SUBTLE, LunenTheme.TEXT_PRIMARY);
+                    case APPROVED, SHIPPED -> new BadgeStyle(status.getDisplayName(), LunenTheme.INFO_SOFT, LunenTheme.INFO);
+                    case PREPARING -> new BadgeStyle(status.getDisplayName(), LunenTheme.WARNING_SOFT, LunenTheme.WARNING);
+                    case DELIVERED -> new BadgeStyle(status.getDisplayName(), LunenTheme.SUCCESS_SOFT, LunenTheme.SUCCESS);
+                    case CANCELLED -> new BadgeStyle(status.getDisplayName(), LunenTheme.DANGER_SOFT, LunenTheme.DANGER);
+                };
             }
-            return lbl;
+            String text = value != null ? value.toString() : "-";
+            return new BadgeStyle(text, LunenTheme.BG_SUBTLE, LunenTheme.TEXT_SECONDARY);
         }
     }
 }

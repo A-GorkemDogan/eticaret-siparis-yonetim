@@ -2,9 +2,8 @@ package com.lunen.ui.customer;
 
 import com.lunen.model.CartItem;
 import com.lunen.model.Order;
-import com.lunen.model.Payment;
 import com.lunen.model.UserAddress;
-import com.lunen.patterns.factory.PaymentFactory;
+import com.lunen.patterns.facade.CheckoutFacade;
 import com.lunen.security.ValidationUtil;
 import com.lunen.ui.theme.LunenComponents;
 import com.lunen.ui.theme.LunenFooter;
@@ -54,6 +53,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Çizime uygun 2 adımlı responsive LUNEN Ödeme ekranı:
@@ -61,12 +61,6 @@ import java.util.Map;
  * Adım 2: Seçilen Yöntem Formu + Sözleşme Onayı + Satın Al
  */
 public class CheckoutPanel extends JPanel {
-
-    @FunctionalInterface
-    public interface CheckoutSubmitHandler {
-        void onSubmit(Payment payment, UserAddress address, String orderNote,
-                      List<CartItem> items, double subtotal, double shippingFee, double grandTotal);
-    }
 
     private static final String VIEW_FORM = "FORM";
     private static final String VIEW_SUCCESS = "SUCCESS";
@@ -124,13 +118,20 @@ public class CheckoutPanel extends JPanel {
     private double shippingFee;
     private double grandTotalAmount;
 
+    private final CheckoutFacade checkoutFacade;
+
     private Runnable onBackToCart;
-    private CheckoutSubmitHandler onCheckoutSubmit;
+    private Consumer<Order> onOrderCompleted;
     private Runnable onGoToOrders;
     private Runnable onContinueShopping;
 
     public CheckoutPanel() {
+        this(new CheckoutFacade());
+    }
+
+    public CheckoutPanel(CheckoutFacade checkoutFacade) {
         super(new BorderLayout());
+        this.checkoutFacade = checkoutFacade != null ? checkoutFacade : new CheckoutFacade();
         setBackground(LunenTheme.BG_PAGE);
 
         page = new LunenComponents.ResponsivePageContainer(1280);
@@ -750,16 +751,16 @@ public class CheckoutPanel extends JPanel {
                 return;
             }
 
-            Payment payment = PaymentFactory.createCreditCardPayment(
+            Order createdOrder = checkoutFacade.completeCreditCardCheckout(
+                    selectedAddress,
+                    orderNote,
                     cardHolderField.getText().trim(),
                     cardNumberField.getText().trim(),
                     combinedExpiry,
                     cardCvvField.getText().trim()
             );
-            // Ödeme bilgilerini doğrula ve referans numarası üret
-            payment.pay(grandTotalAmount);
-            dispatchOrderSubmit(payment);
-        } catch (IllegalArgumentException | IllegalStateException ex) {
+            handleCheckoutCompleted(createdOrder, "Kredi / Banka Kartı");
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException ex) {
             cardErrorLabel.setText(ex.getMessage());
         } catch (Exception ex) {
             cardErrorLabel.setText("Ödeme tamamlanırken beklenmeyen bir hata oluştu.");
@@ -769,26 +770,25 @@ public class CheckoutPanel extends JPanel {
     private void submitIbanPayment() {
         ibanErrorLabel.setText(" ");
         try {
-            Payment payment = PaymentFactory.createIbanPayment(
+            Order createdOrder = checkoutFacade.completeIbanCheckout(
+                    selectedAddress,
+                    orderNote,
                     ibanSenderNameField.getText().trim(),
                     ibanNumberField.getText().trim()
             );
-            payment.pay(grandTotalAmount);
-            dispatchOrderSubmit(payment);
-        } catch (IllegalArgumentException | IllegalStateException ex) {
+            handleCheckoutCompleted(createdOrder, "Havale / EFT (IBAN)");
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException ex) {
             ibanErrorLabel.setText(ex.getMessage());
         } catch (Exception ex) {
             ibanErrorLabel.setText("Havale/EFT bildirimi tamamlanamadı.");
         }
     }
 
-    private void dispatchOrderSubmit(Payment payment) {
-        if (onCheckoutSubmit != null) {
-            onCheckoutSubmit.onSubmit(
-                    payment, selectedAddress, orderNote,
-                    checkoutItems, subtotalAmount, shippingFee, grandTotalAmount
-            );
+    private void handleCheckoutCompleted(Order createdOrder, String paymentMethodLabel) {
+        if (onOrderCompleted != null) {
+            onOrderCompleted.accept(createdOrder);
         }
+        showOrderSuccess(createdOrder.getId(), createdOrder.getTotalAmount(), paymentMethodLabel);
     }
 
     private void switchStep(String step) {
@@ -966,7 +966,7 @@ public class CheckoutPanel extends JPanel {
 
     public LunenFooter getFooter() { return footer; }
     public void setOnBackToCart(Runnable onBackToCart) { this.onBackToCart = onBackToCart; }
-    public void setOnCheckoutSubmit(CheckoutSubmitHandler onCheckoutSubmit) { this.onCheckoutSubmit = onCheckoutSubmit; }
+    public void setOnOrderCompleted(Consumer<Order> onOrderCompleted) { this.onOrderCompleted = onOrderCompleted; }
     public void setOnGoToOrders(Runnable onGoToOrders) { this.onGoToOrders = onGoToOrders; }
     public void setOnContinueShopping(Runnable onContinueShopping) { this.onContinueShopping = onContinueShopping; }
 

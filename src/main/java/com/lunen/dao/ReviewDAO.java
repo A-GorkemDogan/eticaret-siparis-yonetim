@@ -12,6 +12,9 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.lunen.security.Permission;
+import java.util.Locale;
+
 /**
  * product_reviews tablosu veri erişim katmanı (Taraf A).
  * Yalnızca ürünü satın almış (iptal edilmemiş sipariş) müşterilerin değerlendirme yazmasına izin verir.
@@ -137,6 +140,73 @@ public class ReviewDAO {
             }
         } catch (SQLException e) {
             throw new RuntimeException("Yorum sayısı alınamadı.", e);
+        }
+    }
+    public record ModerationReview(int id, int productId, String productName,
+                                   String reviewerName, int rating, String comment, String createdAt) {
+    }
+
+    public List<ModerationReview> getAllReviewsForModeration(String searchQuery) {
+        SessionManager sm = SessionManager.getInstance();
+        sm.requireLoggedIn();
+        if (!sm.hasPermission(Permission.MANAGE_PRODUCTS) && !sm.hasPermission(Permission.MANAGE_USERS)) {
+            throw new SecurityException("Yorum moderasyonu için yetkiniz bulunmuyor.");
+        }
+
+        StringBuilder sql = new StringBuilder(
+                "SELECT r.id, r.product_id, p.name AS product_name, u.full_name AS reviewer_name, "
+                        + "r.rating, r.comment, r.created_at "
+                        + "FROM product_reviews r "
+                        + "JOIN products p ON p.id = r.product_id "
+                        + "JOIN users u ON u.id = r.user_id "
+                        + "WHERE 1 = 1 "
+        );
+        List<Object> params = new ArrayList<>();
+        if (searchQuery != null && !searchQuery.trim().isEmpty()) {
+            String pattern = "%" + searchQuery.trim().toLowerCase(Locale.ROOT) + "%";
+            sql.append("AND (LOWER(p.name) LIKE ? OR LOWER(u.full_name) LIKE ? OR LOWER(r.comment) LIKE ?) ");
+            params.add(pattern);
+            params.add(pattern);
+            params.add(pattern);
+        }
+        sql.append("ORDER BY r.created_at DESC, r.id DESC");
+
+        List<ModerationReview> list = new ArrayList<>();
+        try (PreparedStatement ps = getConnection().prepareStatement(sql.toString())) {
+            for (int i = 0; i < params.size(); i++) {
+                ps.setObject(i + 1, params.get(i));
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new ModerationReview(
+                            rs.getInt("id"),
+                            rs.getInt("product_id"),
+                            rs.getString("product_name"),
+                            rs.getString("reviewer_name"),
+                            rs.getInt("rating"),
+                            rs.getString("comment"),
+                            rs.getString("created_at")
+                    ));
+                }
+            }
+            return list;
+        } catch (SQLException e) {
+            throw new RuntimeException("Yorum moderasyon listesi yüklenemedi.", e);
+        }
+    }
+
+    public void deleteReview(int reviewId) {
+        SessionManager sm = SessionManager.getInstance();
+        sm.requireLoggedIn();
+        if (!sm.hasPermission(Permission.MANAGE_PRODUCTS) && !sm.hasPermission(Permission.MANAGE_USERS)) {
+            throw new SecurityException("Yorum silme yetkiniz bulunmuyor.");
+        }
+        String sql = "DELETE FROM product_reviews WHERE id = ?";
+        try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
+            ps.setInt(1, reviewId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new RuntimeException("Yorum silinemedi.", e);
         }
     }
 }

@@ -511,24 +511,9 @@ public class LunenHeroBanner extends JPanel {
 
     private void preloadImage(String path) {
         if (path == null || path.isBlank() || imageCache.containsKey(path)) return;
-        try {
-            URL res = getClass().getClassLoader().getResource(path);
-            if (res != null) {
-                BufferedImage img = ImageIO.read(res);
-                if (img != null) {
-                    imageCache.put(path, img);
-                    return;
-                }
-            }
-            File local = new File("src/main/resources/" + path);
-            if (local.exists()) {
-                BufferedImage img = ImageIO.read(local);
-                if (img != null) {
-                    imageCache.put(path, img);
-                }
-            }
-        } catch (Exception ignored) {
-            // Görsel henüz eklenmediyse metin tabanlı temiz banner görünümü kullanılır
+        BufferedImage img = LunenComponents.loadImage(path);
+        if (img != null) {
+            imageCache.put(path, img);
         }
     }
 
