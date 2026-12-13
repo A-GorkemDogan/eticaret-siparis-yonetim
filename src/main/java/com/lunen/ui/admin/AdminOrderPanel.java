@@ -428,16 +428,16 @@ public class AdminOrderPanel extends JPanel {
         historyTab.add(historyScroll, BorderLayout.CENTER);
         rightTabs.addSubTab(SUBTAB_HISTORY, "Durum Geçmişi", historyTab);
 
-        // --- ALT SEKME 3: KRİTİK STOK UYARILARI (<10) ---
+        // --- ALT SEKME 3: CANLI STOK & OPERASYON UYARILARI ---
         JPanel alertsTab = new JPanel(new BorderLayout(0, 10));
         alertsTab.setOpaque(false);
 
         JPanel alertsHeader = new JPanel(new BorderLayout(8, 0));
         alertsHeader.setOpaque(false);
 
-        JLabel alertsTitle = new JLabel("Stok Eşiği Altına (<10) Düşen Ürün Uyarıları");
+        JLabel alertsTitle = new JLabel("Canlı Stok & Operasyon Bildirimleri");
         alertsTitle.setFont(LunenTheme.FONT_BODY_BOLD);
-        alertsTitle.setForeground(LunenTheme.DANGER);
+        alertsTitle.setForeground(LunenTheme.TEXT_PRIMARY);
 
         JButton refreshAlertsBtn = LunenComponents.createSecondaryButton("Uyarıları Yenile");
         refreshAlertsBtn.addActionListener(e -> refreshStockAlerts());
@@ -446,7 +446,7 @@ public class AdminOrderPanel extends JPanel {
         alertsHeader.add(refreshAlertsBtn, BorderLayout.EAST);
 
         alertTableModel = new DefaultTableModel(
-                new Object[]{"Tarih", "Sipariş #", "Uyarı Mesajı"}, 0
+                new Object[]{"Tarih", "Tür", "Sipariş #", "Uyarı Mesajı"}, 0
         ) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -456,10 +456,12 @@ public class AdminOrderPanel extends JPanel {
 
         alertTable = new JTable(alertTableModel);
         LunenComponents.styleTable(alertTable);
-        alertTable.getColumnModel().getColumn(0).setPreferredWidth(135);
-        alertTable.getColumnModel().getColumn(1).setMaxWidth(80);
-        alertTable.getColumnModel().getColumn(1).setCellRenderer(AdminUiSupport.centeredCellRenderer());
-        alertTable.getColumnModel().getColumn(2).setPreferredWidth(320);
+        alertTable.getColumnModel().getColumn(0).setPreferredWidth(128);
+        alertTable.getColumnModel().getColumn(1).setPreferredWidth(124);
+        alertTable.getColumnModel().getColumn(1).setCellRenderer(new AlertTypeCellRenderer());
+        alertTable.getColumnModel().getColumn(2).setMaxWidth(76);
+        alertTable.getColumnModel().getColumn(2).setCellRenderer(AdminUiSupport.centeredCellRenderer());
+        alertTable.getColumnModel().getColumn(3).setPreferredWidth(290);
 
         JScrollPane alertScroll = new JScrollPane(alertTable);
         alertScroll.setColumnHeaderView(alertTable.getTableHeader());
@@ -468,7 +470,7 @@ public class AdminOrderPanel extends JPanel {
 
         alertsTab.add(alertsHeader, BorderLayout.NORTH);
         alertsTab.add(alertScroll, BorderLayout.CENTER);
-        rightTabs.addSubTab(SUBTAB_ALERTS, "Stok Uyarıları", alertsTab);
+        rightTabs.addSubTab(SUBTAB_ALERTS, "Uyarılar", alertsTab);
 
         formStatusLabel = new JLabel(" ");
         formStatusLabel.setFont(LunenTheme.FONT_SMALL_BOLD);
@@ -784,24 +786,28 @@ public class AdminOrderPanel extends JPanel {
     public void refreshStockAlerts() {
         alertTableModel.setRowCount(0);
         if (!hasAlertPermission()) {
-            rightTabs.setSubTabTitle(SUBTAB_ALERTS, "Stok Uyarıları");
+            rightTabs.setSubTabTitle(SUBTAB_ALERTS, "Uyarılar");
             return;
         }
 
         try {
-            List<Notification> alerts = notificationDAO.getStockAlerts();
+            List<Notification> alerts = notificationDAO.getAdminOperationalAlerts();
             for (Notification alert : alerts) {
+                String typeLabel = Notification.TYPE_ADDRESS_CHANGE.equals(alert.getType())
+                        ? "Adres Değişikliği"
+                        : "Kritik Stok";
                 alertTableModel.addRow(new Object[]{
                         safeText(alert.getCreatedAt(), "-"),
+                        typeLabel,
                         "#" + alert.getOrderId(),
                         alert.getMessage()
                 });
             }
             rightTabs.setSubTabTitle(SUBTAB_ALERTS, alerts.isEmpty()
-                    ? "Stok Uyarıları"
-                    : "Stok Uyarıları (" + alerts.size() + ")");
+                    ? "Uyarılar"
+                    : "Uyarılar (" + alerts.size() + ")");
         } catch (RuntimeException ex) {
-            showStatus("Stok uyarıları yüklenemedi: " + ex.getMessage(), true);
+            showStatus("Operasyon uyarıları yüklenemedi: " + ex.getMessage(), true);
         }
     }
 
@@ -935,6 +941,20 @@ public class AdminOrderPanel extends JPanel {
                 };
             }
             String text = value != null ? value.toString() : "-";
+            return new BadgeStyle(text, LunenTheme.BG_SUBTLE, LunenTheme.TEXT_SECONDARY);
+        }
+    }
+
+    private static final class AlertTypeCellRenderer extends AdminUiSupport.PillBadgeCellRenderer {
+        @Override
+        protected BadgeStyle resolveStyle(Object value) {
+            String text = value != null ? value.toString() : "-";
+            if ("Adres Değişikliği".equals(text)) {
+                return new BadgeStyle(text, LunenTheme.INFO_SOFT, LunenTheme.INFO);
+            }
+            if ("Kritik Stok".equals(text)) {
+                return new BadgeStyle(text, LunenTheme.DANGER_SOFT, LunenTheme.DANGER);
+            }
             return new BadgeStyle(text, LunenTheme.BG_SUBTLE, LunenTheme.TEXT_SECONDARY);
         }
     }

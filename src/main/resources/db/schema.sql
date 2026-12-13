@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS product_options (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id INTEGER NOT NULL,
     option_name TEXT NOT NULL,
+    is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1)),
     UNIQUE (product_id, option_name),
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );
@@ -191,15 +192,50 @@ CREATE TABLE IF NOT EXISTS order_status_history (
     FOREIGN KEY (changed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
--- 17. BİLDİRİMLER (Müşteri Bildirimleri & Kritik Stok Uyarıları — Observer Çıktısı)
+-- 17. BİLDİRİMLER (Müşteri Bildirimleri, Kritik Stok & Operasyon Uyarıları)
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     order_id INTEGER NOT NULL,
     user_id INTEGER,
-    type TEXT NOT NULL DEFAULT 'CUSTOMER' CHECK (type IN ('CUSTOMER', 'STOCK_ALERT')),
+    type TEXT NOT NULL DEFAULT 'CUSTOMER' CHECK (type IN ('CUSTOMER', 'STOCK_ALERT', 'ADDRESS_CHANGE')),
     message TEXT NOT NULL,
     is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- 18. ÜRÜN ÇOKLU GÖRSELLERİ (Genel, Ana Seçenek Değeri veya Varyant Kombinasyonuna Bağlı)
+CREATE TABLE IF NOT EXISTS product_images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    option_value_id INTEGER,
+    variant_id INTEGER,
+    image_path TEXT NOT NULL,
+    display_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (option_value_id) REFERENCES product_option_values(id) ON DELETE CASCADE,
+    FOREIGN KEY (variant_id) REFERENCES product_variants(id) ON DELETE CASCADE
+);
+
+-- 19. ZENGİN ÜRÜN AÇIKLAMA BLOKLARI (Banner, Grid Kart, Metin)
+CREATE TABLE IF NOT EXISTS product_description_blocks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    layout_type TEXT NOT NULL DEFAULT 'GRID_CARD' CHECK (layout_type IN ('FULL_BANNER', 'GRID_CARD', 'TEXT_ONLY')),
+    title TEXT,
+    body_text TEXT,
+    image_path TEXT,
+    display_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+);
+
+-- 20. ÜRÜN TEKNİK ÖZELLİKLERİ (Anahtar - Değer Tablosu)
+CREATE TABLE IF NOT EXISTS product_specs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    spec_key TEXT NOT NULL,
+    spec_value TEXT NOT NULL,
+    display_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 );

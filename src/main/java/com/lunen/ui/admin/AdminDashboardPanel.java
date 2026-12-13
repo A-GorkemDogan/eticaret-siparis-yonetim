@@ -44,7 +44,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Rol bazlı KPI metrikleri, Son Siparişler, Observer Canlı Stok Uyarıları ve Yorum Moderasyonu sunan Genel Bakış panosu.
+ * Rol bazlı KPI metrikleri, Son Siparişler, Canlı Stok & Operasyon Uyarıları ve Yorum Moderasyonu sunan Genel Bakış panosu.
  */
 public class AdminDashboardPanel extends JPanel {
 
@@ -384,7 +384,7 @@ public class AdminDashboardPanel extends JPanel {
 
         JPanel head = new JPanel(new BorderLayout());
         head.setOpaque(false);
-        JLabel title = new JLabel("Canlı Stok Uyarıları (Observer)");
+        JLabel title = new JLabel("Canlı Stok & Operasyon Uyarıları");
         title.setFont(LunenTheme.FONT_H2);
         title.setForeground(LunenTheme.TEXT_PRIMARY);
 
@@ -403,11 +403,14 @@ public class AdminDashboardPanel extends JPanel {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
 
-        List<Notification> alerts = notificationDAO.getStockAlerts();
-        for (int i = 0; i < Math.min(6, alerts.size()); i++) {
+        List<Notification> alerts = notificationDAO.getAdminOperationalAlerts();
+        for (int i = 0; i < Math.min(8, alerts.size()); i++) {
             Notification n = alerts.get(i);
+            String sourceLabel = Notification.TYPE_ADDRESS_CHANGE.equals(n.getType())
+                    ? "Adres Değişikliği"
+                    : ("Sipariş #" + n.getOrderId());
             model.addRow(new Object[]{
-                    "Sipariş #" + n.getOrderId(),
+                    sourceLabel,
                     n.getMessage(),
                     n.getCreatedAt() != null ? n.getCreatedAt() : "-"
             });
@@ -421,12 +424,12 @@ public class AdminDashboardPanel extends JPanel {
             });
         }
         if (model.getRowCount() == 0) {
-            model.addRow(new Object[]{"Durum", "Kritik stok uyarısı bulunmuyor.", "Normal"});
+            model.addRow(new Object[]{"Durum", "Kritik stok veya operasyon uyarısı bulunmuyor.", "Normal"});
         }
 
         JTable table = new JTable(model);
         LunenComponents.styleTable(table);
-        table.getColumnModel().getColumn(0).setPreferredWidth(92);
+        table.getColumnModel().getColumn(0).setPreferredWidth(118);
         table.getColumnModel().getColumn(1).setPreferredWidth(250);
         table.getColumnModel().getColumn(2).setPreferredWidth(110);
 

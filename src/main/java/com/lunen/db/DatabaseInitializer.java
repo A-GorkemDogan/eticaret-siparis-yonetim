@@ -24,7 +24,7 @@ public class DatabaseInitializer {
     public static void initialize() {
         Connection conn = DatabaseConnection.getInstance().getConnection();
         try {
-            // 1. 17 tabloluk şemayı oluştur ve eski yerel veritabanlarını kayıpsız yeni sütunlara yükselt
+            // 1. 20 tabloluk şemayı oluştur ve eski yerel veritabanlarını kayıpsız yeni sütun/kısıtlara yükselt
             executeSqlScript(conn, "/db/schema.sql");
             migrateLegacySchemaIfNeeded(conn);
 
@@ -92,9 +92,10 @@ public class DatabaseInitializer {
     }
 
     /**
-     * Önceki şema sürümünden kalan yerel lunen.db dosyalarındaki sütun farklılıklarını
+     * Önceki şema sürümünden kalan yerel lunen.db dosyalarındaki sütun ve CHECK kısıtı farklılıklarını
      * (subtotal -> subtotal_amount, payment_reference -> payment_ref, changed_by -> changed_by_user_id,
-     * notifications.type ve nullable user_id) veri kaybı olmadan otomatik hizalar.
+     * product_options.is_primary, yeni ürün zenginleştirme tabloları ve notifications.type ADDRESS_CHANGE)
+     * veri kaybı olmadan otomatik hizalar.
      */
     private static void migrateLegacySchemaIfNeeded(Connection conn) throws SQLException {
         try (Statement stmt = conn.createStatement()) {
@@ -108,28 +109,95 @@ public class DatabaseInitializer {
                     && !hasColumn(conn, "order_status_history", "changed_by_user_id")) {
                 stmt.execute("ALTER TABLE order_status_history RENAME COLUMN changed_by TO changed_by_user_id");
             }
+            if (!hasColumn(conn, "product_options", "is_primary")) {
+                stmt.execute("ALTER TABLE product_options ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1))");
+            }
+
+            stmt.execute(
+                    "CREATE TABLE IF NOT EXISTS product_images ("
+                    
+                            + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                            + "product_id INTEGER NOT NULL, "
+                            + "option_value_id INTEGER, "
+                            + "image_path TEXT NOT NULL, "
+                            + "display_order INTEGER NOT NULL DEFAULT 0, "
+                            + "FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE, "
+                            + "FOREIGN KEY (option_value_id) REFERENCES product_option_values(id) ON DELETE CASCADE)"
+                            
+            );
+            if (!hasColumn(conn, "product_images", "variant_id")) {
+                stmt.execute("ALTER TABLE product_images ADD COLUMN variant_id INTEGER");
+            }
+            stmt.execute(
+                    "CREATE TABLE IF NOT EXISTS product_description_blocks ("
+                            + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                            + "product_id INTEGER NOT NULL, "
+                            + "layout_type TEXT NOT NULL DEFAULT 'GRID_CARD' CHECK (layout_type IN ('FULL_BANNER', 'GRID_CARD', 'TEXT_ONLY')), "
+                            + "title TEXT, "
+                            + "body_text TEXT, "
+                            + "image_path TEXT, "
+                            + "display_order INTEGER NOT NULL DEFAULT 0, "
+                            + "FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE)"
+            );
+            stmt.execute(
+                    "CREATE TABLE IF NOT EXISTS product_specs ("
+                            + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                            + "product_id INTEGER NOT NULL, "
+                            + "spec_key TEXT NOT NULL, "
+                            + "spec_value TEXT NOT NULL, "
+                            + "display_order INTEGER NOT NULL DEFAULT 0, "
+                            + "FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE)"
+            );
+
             if (!hasColumn(conn, "notifications", "type")) {
+                stmt.execute("DROP TABLE IF EXISTS notifications_legacy_tmp");
                 stmt.execute("ALTER TABLE notifications RENAME TO notifications_legacy_tmp");
-                stmt.execute(
-                        "CREATE TABLE notifications ("
-                                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                                + "order_id INTEGER NOT NULL, "
-                                + "user_id INTEGER, "
-                                + "type TEXT NOT NULL DEFAULT 'CUSTOMER' CHECK (type IN ('CUSTOMER', 'STOCK_ALERT')), "
-                                + "message TEXT NOT NULL, "
-                                + "is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)), "
-                                + "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-                                + "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE, "
-                                + "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)"
-                );
+                createNotificationsTable(stmt);
                 stmt.execute(
                         "INSERT INTO notifications (id, order_id, user_id, type, message, is_read, created_at) "
                                 + "SELECT id, order_id, user_id, 'CUSTOMER', message, COALESCE(is_read, 0), created_at "
                                 + "FROM notifications_legacy_tmp WHERE order_id IS NOT NULL"
                 );
                 stmt.execute("DROP TABLE notifications_legacy_tmp");
+            } else if (!notificationsSupportsAddressChange(conn)) {
+                stmt.execute("DROP TABLE IF EXISTS notifications_migrate_tmp");
+                stmt.execute("ALTER TABLE notifications RENAME TO notifications_migrate_tmp");
+                createNotificationsTable(stmt);
+                stmt.execute(
+                        "INSERT INTO notifications (id, order_id, user_id, type, message, is_read, created_at) "
+                                + "SELECT id, order_id, user_id, COALESCE(type, 'CUSTOMER'), message, COALESCE(is_read, 0), created_at "
+                                + "FROM notifications_migrate_tmp WHERE order_id IS NOT NULL"
+                );
+                stmt.execute("DROP TABLE notifications_migrate_tmp");
             }
         }
+    }
+
+    private static void createNotificationsTable(Statement stmt) throws SQLException {
+        stmt.execute(
+                "CREATE TABLE notifications ("
+                        + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                        + "order_id INTEGER NOT NULL, "
+                        + "user_id INTEGER, "
+                        + "type TEXT NOT NULL DEFAULT 'CUSTOMER' CHECK (type IN ('CUSTOMER', 'STOCK_ALERT', 'ADDRESS_CHANGE')), "
+                        + "message TEXT NOT NULL, "
+                        + "is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)), "
+                        + "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                        + "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE, "
+                        + "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)"
+        );
+    }
+
+    private static boolean notificationsSupportsAddressChange(Connection conn) throws SQLException {
+        String sql = "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notifications'";
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            if (rs.next()) {
+                String ddl = rs.getString("sql");
+                return ddl != null && ddl.toUpperCase(java.util.Locale.ROOT).contains("ADDRESS_CHANGE");
+            }
+        }
+        return false;
     }
 
     private static void seedDefaultDemoOrder(Connection conn) throws SQLException {

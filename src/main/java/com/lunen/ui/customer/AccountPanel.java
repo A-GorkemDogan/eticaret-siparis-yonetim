@@ -22,7 +22,9 @@ import com.lunen.ui.theme.ResponsiveWrapPanel;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -58,6 +60,7 @@ public class AccountPanel extends JPanel {
         List<Order> getOrdersForUser(int userId);
         List<OrderStatusHistory> getStatusHistory(int orderId);
         void cancelOrder(Order order);
+        void updateShippingAddress(Order order, UserAddress newAddress);
     }
 
     /**
@@ -101,6 +104,12 @@ public class AccountPanel extends JPanel {
     private ResponsiveWrapPanel favoritesGrid;
     private JPanel ordersListHost;
     private JPanel notificationsListHost;
+
+    private String currentTabKey = TAB_PROFILE;
+    private Integer inlineAddressOrderId;
+    private Integer preselectedAddressId;
+    private Integer addressUpdatedOrderId;
+    private String addressUpdatedMessage;
 
     private OrdersBridge ordersBridge;
     private NotificationsBridge notificationsBridge;
@@ -189,6 +198,11 @@ public class AccountPanel extends JPanel {
     }
 
     public void selectTab(String tabKey) {
+        this.currentTabKey = tabKey;
+        if (!TAB_ORDERS.equals(tabKey)) {
+            addressUpdatedOrderId = null;
+            addressUpdatedMessage = null;
+        }
         tabCards.show(tabHost, tabKey);
         for (Map.Entry<String, JButton> entry : tabButtons.entrySet()) {
             boolean active = entry.getKey().equals(tabKey);
@@ -632,6 +646,24 @@ editBtn.addActionListener(e -> {
             body.add(noteLbl);
         }
 
+        if (addressUpdatedOrderId != null && addressUpdatedOrderId == order.getId()
+                && addressUpdatedMessage != null && !addressUpdatedMessage.isBlank()) {
+            body.add(Box.createVerticalStrut(8));
+            JPanel okBanner = new JPanel(new BorderLayout());
+            okBanner.setOpaque(true);
+            okBanner.setBackground(LunenTheme.SUCCESS_SOFT);
+            okBanner.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(LunenTheme.SUCCESS, 1, true),
+                    BorderFactory.createEmptyBorder(7, 12, 7, 12)
+            ));
+            okBanner.setAlignmentX(LEFT_ALIGNMENT);
+            JLabel okLbl = new JLabel(addressUpdatedMessage);
+            okLbl.setFont(LunenTheme.FONT_SMALL_BOLD);
+            okLbl.setForeground(LunenTheme.SUCCESS);
+            okBanner.add(okLbl, BorderLayout.CENTER);
+            body.add(okBanner);
+        }
+
         List<OrderStatusHistory> history = ordersBridge.getStatusHistory(order.getId());
         if (history != null && !history.isEmpty()) {
             body.add(Box.createVerticalStrut(10));
@@ -653,7 +685,16 @@ editBtn.addActionListener(e -> {
             }
         }
 
-        // Alt Satır: Ödeme + Toplam + Yalnızca CREATED / APPROVED için İptal Butonu
+        boolean canChangeAddress = order.getStatus() == OrderStatus.CREATED
+                || order.getStatus() == OrderStatus.APPROVED
+                || order.getStatus() == OrderStatus.PREPARING;
+
+        if (canChangeAddress && inlineAddressOrderId != null && inlineAddressOrderId == order.getId()) {
+            body.add(Box.createVerticalStrut(12));
+            body.add(buildInlineAddressEditor(order));
+        }
+
+        // Alt Satır: Ödeme + Toplam + Kargo Öncesi Adres Değiştirme + CREATED/APPROVED İptal Butonu
         JPanel bottom = new JPanel(new BorderLayout(12, 0));
         bottom.setOpaque(false);
         bottom.setBorder(BorderFactory.createCompoundBorder(
@@ -668,31 +709,195 @@ editBtn.addActionListener(e -> {
         bottom.add(totalsLbl, BorderLayout.WEST);
 
         boolean canCancel = order.getStatus() == OrderStatus.CREATED || order.getStatus() == OrderStatus.APPROVED;
-        if (canCancel) {
-            JButton cancelBtn = LunenComponents.createDangerButton("Siparişi İptal Et");
-            cancelBtn.addActionListener(e -> {
-                int res = JOptionPane.showConfirmDialog(this,
-                        "Sipariş #" + order.getId() + " iptal edilsin mi? Ürün stokları iade edilecektir.",
-                        "Sipariş İptali", JOptionPane.YES_NO_OPTION);
-                if (res == JOptionPane.YES_OPTION) {
-                    try {
-                        ordersBridge.cancelOrder(order);
-                        refreshOrders();
-                        refreshNotifications();
-                    } catch (Exception ex) {
-                        JOptionPane.showMessageDialog(this,
-                                ex.getMessage() != null ? ex.getMessage() : "Sipariş iptal edilemedi.",
-                                "İptal Hatası", JOptionPane.WARNING_MESSAGE);
+        if (canChangeAddress || canCancel) {
+            JPanel rightActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+            rightActions.setOpaque(false);
+
+            if (canChangeAddress) {
+                boolean editorOpen = inlineAddressOrderId != null && inlineAddressOrderId == order.getId();
+                JButton changeAddrBtn = LunenComponents.createSecondaryButton("Adresi Değiştir");
+                changeAddrBtn.addActionListener(e -> {
+                    addressUpdatedOrderId = null;
+                    addressUpdatedMessage = null;
+                    preselectedAddressId = null;
+                    inlineAddressOrderId = editorOpen ? null : order.getId();
+                    refreshOrders();
+                    tabHost.revalidate();
+                    page.revalidate();
+                    page.repaint();
+                });
+                rightActions.add(changeAddrBtn);
+            }
+
+            if (canCancel) {
+                JButton cancelBtn = LunenComponents.createDangerButton("Siparişi İptal Et");
+                cancelBtn.addActionListener(e -> {
+                    int res = JOptionPane.showConfirmDialog(this,
+                            "Sipariş #" + order.getId() + " iptal edilsin mi? Ürün stokları iade edilecektir.",
+                            "Sipariş İptali", JOptionPane.YES_NO_OPTION);
+                    if (res == JOptionPane.YES_OPTION) {
+                        try {
+                            inlineAddressOrderId = null;
+                            addressUpdatedOrderId = null;
+                            ordersBridge.cancelOrder(order);
+                            refreshOrders();
+                            refreshNotifications();
+                        } catch (Exception ex) {
+                            JOptionPane.showMessageDialog(this,
+                                    ex.getMessage() != null ? ex.getMessage() : "Sipariş iptal edilemedi.",
+                                    "İptal Hatası", JOptionPane.WARNING_MESSAGE);
+                        }
                     }
-                }
-            });
-            bottom.add(cancelBtn, BorderLayout.EAST);
+                });
+                rightActions.add(cancelBtn);
+            }
+
+            bottom.add(rightActions, BorderLayout.EAST);
         }
 
         card.add(top, BorderLayout.NORTH);
         card.add(body, BorderLayout.CENTER);
         card.add(bottom, BorderLayout.SOUTH);
         return card;
+    }
+
+    private JPanel buildInlineAddressEditor(Order order) {
+        JPanel box = new JPanel();
+        box.setOpaque(true);
+        box.setBackground(LunenTheme.BG_SUBTLE);
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+        box.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(LunenTheme.BORDER_STRONG, 1, true),
+                BorderFactory.createEmptyBorder(12, 14, 12, 14)
+        ));
+        box.setAlignmentX(LEFT_ALIGNMENT);
+
+        JLabel headLbl = new JLabel("Teslimat Adresini Güncelle (Kargo Öncesi)");
+        headLbl.setFont(LunenTheme.FONT_SMALL_BOLD);
+        headLbl.setForeground(LunenTheme.TEXT_PRIMARY);
+        headLbl.setAlignmentX(LEFT_ALIGNMENT);
+        box.add(headLbl);
+        box.add(Box.createVerticalStrut(8));
+
+        User currentUser = SessionManager.getInstance().getCurrentUser();
+        List<UserAddress> addresses = currentUser != null
+                ? addressDAO.getAddressesByUserId(currentUser.getId())
+                : List.of();
+
+        DefaultComboBoxModel<UserAddress> comboModel = new DefaultComboBoxModel<>();
+        UserAddress toSelect = null;
+        for (UserAddress addr : addresses) {
+            comboModel.addElement(addr);
+            if (preselectedAddressId != null && preselectedAddressId == addr.getId()) {
+                toSelect = addr;
+            } else if (toSelect == null && order.getShippingAddress() != null
+                    && order.getShippingAddress().trim().equalsIgnoreCase(addr.getFormattedAddress().trim())) {
+                toSelect = addr;
+            } else if (toSelect == null && addr.isDefaultAddress()) {
+                toSelect = addr;
+            }
+        }
+        if (toSelect == null && comboModel.getSize() > 0) {
+            toSelect = comboModel.getElementAt(0);
+        }
+
+        JComboBox<UserAddress> addressCombo = new JComboBox<>(comboModel);
+        addressCombo.setFont(LunenTheme.FONT_BODY);
+        addressCombo.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+        addressCombo.setAlignmentX(LEFT_ALIGNMENT);
+        if (toSelect != null) {
+            addressCombo.setSelectedItem(toSelect);
+        }
+
+        JLabel previewLbl = new JLabel();
+        previewLbl.setFont(LunenTheme.FONT_SMALL);
+        previewLbl.setForeground(LunenTheme.TEXT_SECONDARY);
+        previewLbl.setAlignmentX(LEFT_ALIGNMENT);
+
+        Runnable updatePreview = () -> {
+            UserAddress sel = (UserAddress) addressCombo.getSelectedItem();
+            if (sel == null) {
+                previewLbl.setText("Kayıtlı adresiniz bulunmuyor. 'Yeni Adres Ekle' kısayolunu kullanarak adres ekleyebilirsiniz.");
+            } else {
+                previewLbl.setText("Seçili Adres: [" + sel.getTitle() + "] " + sel.getFormattedAddress());
+            }
+        };
+        addressCombo.addActionListener(e -> updatePreview.run());
+        updatePreview.run();
+
+        if (!addresses.isEmpty()) {
+            box.add(addressCombo);
+            box.add(Box.createVerticalStrut(6));
+        }
+        box.add(previewLbl);
+
+        JLabel errorLbl = new JLabel(" ");
+        errorLbl.setFont(LunenTheme.FONT_SMALL_BOLD);
+        errorLbl.setForeground(LunenTheme.DANGER);
+        errorLbl.setAlignmentX(LEFT_ALIGNMENT);
+        errorLbl.setVisible(false);
+        box.add(Box.createVerticalStrut(6));
+        box.add(errorLbl);
+
+        ResponsiveWrapPanel btnRow = new ResponsiveWrapPanel(FlowLayout.LEFT, 8, 6);
+        btnRow.setOpaque(false);
+        btnRow.setAlignmentX(LEFT_ALIGNMENT);
+
+        JButton updateBtn = LunenComponents.createPrimaryButton("Adresi Güncelle");
+        updateBtn.setEnabled(!addresses.isEmpty());
+        updateBtn.addActionListener(e -> {
+            UserAddress chosen = (UserAddress) addressCombo.getSelectedItem();
+            if (chosen == null) {
+                errorLbl.setText("Lütfen geçerli bir teslimat adresi seçin.");
+                errorLbl.setVisible(true);
+                box.revalidate();
+                return;
+            }
+            try {
+                ordersBridge.updateShippingAddress(order, chosen);
+                inlineAddressOrderId = null;
+                preselectedAddressId = null;
+                addressUpdatedOrderId = order.getId();
+                addressUpdatedMessage = "✓ Teslimat adresi [" + chosen.getTitle()
+                        + "] olarak güncellendi ve operasyon yetkililerine bildirildi.";
+                refreshOrders();
+                tabHost.revalidate();
+                page.revalidate();
+                page.repaint();
+            } catch (Exception ex) {
+                errorLbl.setText(ex.getMessage() != null ? ex.getMessage() : "Teslimat adresi güncellenemedi.");
+                errorLbl.setVisible(true);
+                box.revalidate();
+                ordersListHost.revalidate();
+                page.revalidate();
+            }
+        });
+
+        JButton newAddrBtn = LunenComponents.createSecondaryButton("Yeni Adres Ekle");
+        newAddrBtn.addActionListener(e -> {
+            inlineAddressOrderId = order.getId();
+            if (onRequestNewAddress != null) {
+                onRequestNewAddress.run();
+            }
+        });
+
+        JButton cancelInlineBtn = LunenComponents.createSecondaryButton("Vazgeç");
+        cancelInlineBtn.addActionListener(e -> {
+            inlineAddressOrderId = null;
+            preselectedAddressId = null;
+            refreshOrders();
+            tabHost.revalidate();
+            page.revalidate();
+            page.repaint();
+        });
+
+        btnRow.add(updateBtn);
+        btnRow.add(newAddrBtn);
+        btnRow.add(cancelInlineBtn);
+
+        box.add(Box.createVerticalStrut(6));
+        box.add(btnRow);
+        return box;
     }
 
     // =========================================================================
@@ -814,6 +1019,15 @@ editBtn.addActionListener(e -> {
     }
 
     public LunenFooter getFooter() { return footer; }
+    public String getCurrentTabKey() { return currentTabKey; }
+    public void onNewAddressSavedForAccount(UserAddress savedAddr) {
+        if (TAB_ORDERS.equals(currentTabKey) && inlineAddressOrderId != null) {
+            preselectedAddressId = savedAddr != null ? savedAddr.getId() : null;
+            selectTab(TAB_ORDERS);
+        } else {
+            selectTab(TAB_ADDRESSES);
+        }
+    }
     public void setOrdersBridge(OrdersBridge ordersBridge) { this.ordersBridge = ordersBridge; }
     public void setNotificationsBridge(NotificationsBridge notificationsBridge) { this.notificationsBridge = notificationsBridge; }
     public void setOnBack(Runnable onBack) { this.onBack = onBack; }

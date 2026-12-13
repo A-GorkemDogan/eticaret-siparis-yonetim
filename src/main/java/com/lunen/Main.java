@@ -18,6 +18,7 @@ import com.lunen.model.OrderStatusHistory;
 import com.lunen.model.Product;
 import com.lunen.model.ProductVariant;
 import com.lunen.model.User;
+import com.lunen.model.UserAddress;
 import com.lunen.patterns.builder.CustomPCBuilder;
 import com.lunen.patterns.facade.CheckoutFacade;
 import com.lunen.patterns.observer.OrderSubject;
@@ -218,11 +219,7 @@ public class Main {
             } else if ("DETAIL".equals(target) && lastViewedProductId[0] != null) {
                 Product fresh = productDAO.getProductById(lastViewedProductId[0]);
                 if (fresh != null && fresh.isActive()) {
-                    detailPanel.loadProduct(
-                            fresh,
-                            productDAO.getOptionsWithValues(fresh.getId()),
-                            productDAO.getVariantsByProductId(fresh.getId(), true)
-                    );
+                    loadProductIntoDetailPanel(detailPanel, productDAO, fresh);
                 }
             }
             syncHeaderWithSession.run();
@@ -310,11 +307,7 @@ public class Main {
                 default -> "Ana Sayfaya Dön";
             };
             detailPanel.setBackButtonText(backLabel);
-            detailPanel.loadProduct(
-                    fresh,
-                    productDAO.getOptionsWithValues(fresh.getId()),
-                    productDAO.getVariantsByProductId(fresh.getId(), true)
-            );
+            loadProductIntoDetailPanel(detailPanel, productDAO, fresh);
             navigateTo.accept("DETAIL", true);
         };
 
@@ -346,11 +339,7 @@ public class Main {
             } else if ("DETAIL".equals(currentPage[0]) && lastViewedProductId[0] != null) {
                 Product fresh = productDAO.getProductById(lastViewedProductId[0]);
                 if (fresh != null && fresh.isActive()) {
-                    detailPanel.loadProduct(
-                            fresh,
-                            productDAO.getOptionsWithValues(fresh.getId()),
-                            productDAO.getVariantsByProductId(fresh.getId(), true)
-                    );
+                    loadProductIntoDetailPanel(detailPanel, productDAO, fresh);
                 } else {
                     lastViewedProductId[0] = null;
                     currentPage[0] = "HOME";
@@ -455,7 +444,7 @@ public class Main {
         addressFormPanel.setOnSaved(savedAddr -> {
             String prev = navHistory.isEmpty() ? "CART" : navHistory.pop();
             if ("ACCOUNT".equals(prev)) {
-                accountPanel.selectTab(AccountPanel.TAB_ADDRESSES);
+                accountPanel.onNewAddressSavedForAccount(savedAddr);
                 currentPage[0] = "ACCOUNT";
                 pageCards.show(pageHost, "ACCOUNT");
             } else {
@@ -496,6 +485,20 @@ public class Main {
                 checkoutFacade.cancelOrder(order);
                 rebuildHomeRef[0].run();
             }
+
+            @Override
+            public void updateShippingAddress(Order order, UserAddress newAddress) {
+                User active = SessionManager.getInstance().getCurrentUser();
+                if (active == null || order == null || newAddress == null) {
+                    throw new IllegalArgumentException("Geçerli bir sipariş ve teslimat adresi seçilmelidir.");
+                }
+                orderDAO.updateShippingAddress(
+                        order.getId(),
+                        active.getId(),
+                        newAddress.getTitle(),
+                        newAddress.getFormattedAddress()
+                );
+            }
         });
 
         accountPanel.setNotificationsBridge(userId -> {
@@ -510,7 +513,10 @@ public class Main {
         accountPanel.setOnProductClick(openProductDetail);
         accountPanel.setOnProfileNameUpdated(newName -> syncHeaderWithSession.run());
         accountPanel.setOnRequestNewAddress(() -> {
-            addressFormPanel.loadForCreate("Adreslerime Dön");
+            String backText = AccountPanel.TAB_ORDERS.equals(accountPanel.getCurrentTabKey())
+                    ? "Siparişlerime Dön"
+                    : "Adreslerime Dön";
+            addressFormPanel.loadForCreate(backText);
             navigateTo.accept("ADDRESS_FORM", true);
         });
         accountPanel.setOnRequestEditAddress(addr -> {
@@ -612,7 +618,7 @@ public class Main {
                                         Consumer<Product> openDetail, Consumer<Category> openCategory,
                                         Runnable openPcBuilder, Consumer<String> onAuthRequired,
                                         LunenFooter footer) {
-        LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1280);
+        LunenComponents.ResponsivePageContainer page = new LunenComponents.ResponsivePageContainer(1480);
         List<Category> categories = loadOrderedCategories(categoryDAO);
 
         // 1. Canlı Hero Banner (BannerDAO)
@@ -814,5 +820,19 @@ public class Main {
             grouped.put(partType, variants);
         }
         return grouped;
+    }
+    private static void loadProductIntoDetailPanel(ProductDetailPanel detailPanel,
+                                                   ProductDAO productDAO,
+                                                   Product product) {
+        if (detailPanel == null || productDAO == null || product == null) return;
+        int id = product.getId();
+        detailPanel.loadProduct(
+                product,
+                productDAO.getOptionsWithValues(id),
+                productDAO.getVariantsByProductId(id, true),
+                productDAO.getProductImages(id),
+                productDAO.getDescriptionBlocks(id),
+                productDAO.getProductSpecs(id)
+        );
     }
 }

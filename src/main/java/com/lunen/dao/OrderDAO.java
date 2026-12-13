@@ -342,6 +342,96 @@ public class OrderDAO {
         }
     }
 
+    public void updateShippingAddress(int orderId, int requestingUserId, String newTitle, String newFormattedAddress) {
+        SessionManager session = SessionManager.getInstance();
+        session.requireLoggedIn();
+
+        if (orderId <= 0) {
+            throw new IllegalArgumentException("Geçerli bir sipariş belirtilmelidir.");
+        }
+        if (requestingUserId <= 0) {
+            throw new IllegalArgumentException("Geçerli bir kullanıcı kimliği belirtilmelidir.");
+        }
+        if (session.getCurrentUser().getId() != requestingUserId) {
+            throw new SecurityException("Yalnızca kendi hesabınız adına teslimat adresi güncelleyebilirsiniz.");
+        }
+        if (newFormattedAddress == null || newFormattedAddress.trim().isEmpty()) {
+            throw new IllegalArgumentException("Yeni teslimat adresi boş bırakılamaz.");
+        }
+
+        String cleanTitle = defaultIfBlank(newTitle, "Adres");
+        String cleanAddress = newFormattedAddress.trim();
+
+        String selectSql = "SELECT user_id, status FROM orders WHERE id = ?";
+        String updateSql = "UPDATE orders SET shipping_address_title = ?, shipping_address = ? WHERE id = ?";
+        String insertNotifSql = "INSERT INTO notifications (order_id, user_id, type, message, created_at) "
+                + "VALUES (?, NULL, 'ADDRESS_CHANGE', ?, datetime('now', 'localtime'))";
+
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+        boolean previousAutoCommit = true;
+
+        try {
+            previousAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+
+            OrderStatus currentStatus;
+            try (PreparedStatement checkPs = conn.prepareStatement(selectSql)) {
+                checkPs.setInt(1, orderId);
+                try (ResultSet rs = checkPs.executeQuery()) {
+                    if (!rs.next()) {
+                        throw new IllegalArgumentException("Güncellenecek sipariş bulunamadı.");
+                    }
+                    int ownerId = rs.getInt("user_id");
+                    if (ownerId != requestingUserId) {
+                        throw new SecurityException("Yalnızca kendi siparişinizin teslimat adresini değiştirebilirsiniz.");
+                    }
+                    currentStatus = OrderStatus.fromString(rs.getString("status"));
+                }
+            }
+
+            if (currentStatus == OrderStatus.SHIPPED) {
+                throw new IllegalStateException("Kargoya verilmiş siparişlerin teslimat adresi değiştirilemez.");
+            }
+            if (currentStatus == OrderStatus.DELIVERED) {
+                throw new IllegalStateException("Teslim edilmiş siparişlerin teslimat adresi değiştirilemez.");
+            }
+            if (currentStatus == OrderStatus.CANCELLED) {
+                throw new IllegalStateException("İptal edilmiş siparişlerin teslimat adresi değiştirilemez.");
+            }
+            if (currentStatus != OrderStatus.CREATED
+                    && currentStatus != OrderStatus.APPROVED
+                    && currentStatus != OrderStatus.PREPARING) {
+                throw new IllegalStateException("Bu durumdaki siparişin teslimat adresi değiştirilemez.");
+            }
+
+            try (PreparedStatement updPs = conn.prepareStatement(updateSql)) {
+                updPs.setString(1, cleanTitle);
+                updPs.setString(2, cleanAddress);
+                updPs.setInt(3, orderId);
+                updPs.executeUpdate();
+            }
+
+            String alertMessage = "#" + orderId + " numaralı siparişin teslimat adresi müşteri tarafından güncellendi: ["
+                    + cleanTitle + "] - " + cleanAddress;
+            try (PreparedStatement notifPs = conn.prepareStatement(insertNotifSql)) {
+                notifPs.setInt(1, orderId);
+                notifPs.setString(2, alertMessage);
+                notifPs.executeUpdate();
+            }
+
+            conn.commit();
+
+        } catch (RuntimeException e) {
+            rollbackQuietly(conn);
+            throw e;
+        } catch (SQLException e) {
+            rollbackQuietly(conn);
+            throw new RuntimeException("Teslimat adresi güncellenirken bir veritabanı hatası oluştu.", e);
+        } finally {
+            restoreAutoCommit(conn, previousAutoCommit);
+        }
+    }
+
     public void addStatusHistory(OrderStatusHistory history) {
         SessionManager.getInstance().requireLoggedIn();
 

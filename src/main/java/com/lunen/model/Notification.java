@@ -2,10 +2,14 @@ package com.lunen.model;
 
 public class Notification {
 
+    public static final String TYPE_CUSTOMER = "CUSTOMER";
+    public static final String TYPE_STOCK_ALERT = "STOCK_ALERT";
+    public static final String TYPE_ADDRESS_CHANGE = "ADDRESS_CHANGE";
+
     private int id;
     private int orderId;
-    private Integer userId; // STOCK_ALERT kayıtlarında null olabilir
-    private String type;    // CUSTOMER veya STOCK_ALERT
+    private Integer userId; // STOCK_ALERT ve ADDRESS_CHANGE kayıtlarında null olabilir
+    private String type;    // CUSTOMER, STOCK_ALERT veya ADDRESS_CHANGE
     private String message;
     private String createdAt;
 

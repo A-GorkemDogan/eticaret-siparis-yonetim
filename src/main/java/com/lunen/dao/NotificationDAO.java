@@ -111,6 +111,35 @@ public class NotificationDAO {
         }
     }
 
+    public List<Notification> getAdminOperationalAlerts() {
+        SessionManager session = SessionManager.getInstance();
+        session.requireLoggedIn();
+        if (!session.hasPermission(Permission.MANAGE_ORDERS)
+                && !session.hasPermission(Permission.MANAGE_PRODUCTS)) {
+            throw new SecurityException("Operasyon uyarılarını görüntülemek için yetkiniz bulunmuyor.");
+        }
+
+        String sql = "SELECT id, order_id, user_id, type, message, created_at "
+                + "FROM notifications "
+                + "WHERE type IN ('STOCK_ALERT', 'ADDRESS_CHANGE') "
+                + "ORDER BY created_at DESC, id DESC";
+
+        List<Notification> alerts = new ArrayList<>();
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+
+        try (PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+
+            while (rs.next()) {
+                alerts.add(mapRow(rs));
+            }
+            return alerts;
+
+        } catch (SQLException e) {
+            throw new RuntimeException("Operasyon uyarıları getirilirken bir veritabanı hatası oluştu.", e);
+        }
+    }
+
     private Notification mapRow(ResultSet rs) throws SQLException {
         Notification notification = new Notification();
         notification.setId(rs.getInt("id"));
@@ -133,8 +162,8 @@ public class NotificationDAO {
             throw new IllegalArgumentException("Bildirim geçerli bir siparişe bağlı olmalıdır.");
         }
         String type = notification.getType() != null ? notification.getType().trim() : "";
-        if (!"CUSTOMER".equals(type) && !"STOCK_ALERT".equals(type)) {
-            throw new IllegalArgumentException("Bildirim türü yalnızca CUSTOMER veya STOCK_ALERT olabilir.");
+        if (!"CUSTOMER".equals(type) && !"STOCK_ALERT".equals(type) && !"ADDRESS_CHANGE".equals(type)) {
+            throw new IllegalArgumentException("Bildirim türü yalnızca CUSTOMER, STOCK_ALERT veya ADDRESS_CHANGE olabilir.");
         }
         if ("CUSTOMER".equals(type) && (notification.getUserId() == null || notification.getUserId() <= 0)) {
             throw new IllegalArgumentException("Müşteri bildirimi için geçerli bir kullanıcı kimliği gereklidir.");

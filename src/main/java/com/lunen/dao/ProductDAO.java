@@ -2,8 +2,11 @@ package com.lunen.dao;
 
 import com.lunen.db.DatabaseConnection;
 import com.lunen.model.Product;
+import com.lunen.model.ProductDescriptionBlock;
+import com.lunen.model.ProductImage;
 import com.lunen.model.ProductOption;
 import com.lunen.model.ProductOptionValue;
+import com.lunen.model.ProductSpec;
 import com.lunen.model.ProductVariant;
 import com.lunen.security.Permission;
 import com.lunen.security.SessionManager;
@@ -15,10 +18,12 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class ProductDAO {
 
@@ -362,12 +367,12 @@ public class ProductDAO {
             return new ArrayList<>();
         }
 
-        String sql = "SELECT po.id AS option_id, po.product_id, po.option_name, "
+        String sql = "SELECT po.id AS option_id, po.product_id, po.option_name, po.is_primary, "
                 + "       pov.id AS value_id, pov.value_name "
                 + "FROM product_options po "
                 + "LEFT JOIN product_option_values pov ON pov.option_id = po.id "
                 + "WHERE po.product_id = ? "
-                + "ORDER BY po.id ASC, pov.id ASC";
+                + "ORDER BY po.is_primary DESC, po.id ASC, pov.id ASC";
 
         Map<Integer, ProductOption> optionMap = new LinkedHashMap<>();
         Connection conn = DatabaseConnection.getInstance().getConnection();
@@ -380,7 +385,12 @@ public class ProductDAO {
                     int optionId = rs.getInt("option_id");
                     ProductOption option = optionMap.get(optionId);
                     if (option == null) {
-                        option = new ProductOption(optionId, rs.getInt("product_id"), rs.getString("option_name"));
+                        option = new ProductOption(
+                                optionId,
+                                rs.getInt("product_id"),
+                                rs.getString("option_name"),
+                                rs.getInt("is_primary") == 1
+                        );
                         optionMap.put(optionId, option);
                     }
 
@@ -390,7 +400,12 @@ public class ProductDAO {
                     }
                 }
             }
-            return new ArrayList<>(optionMap.values());
+
+            List<ProductOption> result = new ArrayList<>(optionMap.values());
+            if (!result.isEmpty() && result.stream().noneMatch(ProductOption::isPrimary)) {
+                result.get(0).setPrimary(true);
+            }
+            return result;
 
         } catch (SQLException e) {
             throw new RuntimeException("Ürün seçenekleri getirilirken bir veritabanı hatası oluştu.", e);
@@ -398,6 +413,10 @@ public class ProductDAO {
     }
 
     public int addProductOption(int productId, String optionName) {
+        return addProductOption(productId, optionName, false);
+    }
+
+    public int addProductOption(int productId, String optionName, boolean isPrimary) {
         requireCatalogPermission();
         if (productId <= 0) {
             throw new IllegalArgumentException("Seçenek eklemek için geçerli bir ürün seçilmelidir.");
@@ -406,12 +425,13 @@ public class ProductDAO {
             throw new IllegalArgumentException("Seçenek grubu adı boş bırakılamaz.");
         }
 
-        String sql = "INSERT INTO product_options (product_id, option_name) VALUES (?, ?)";
+        String insertSql = "INSERT INTO product_options (product_id, option_name, is_primary) VALUES (?, ?, ?)";
         Connection conn = DatabaseConnection.getInstance().getConnection();
 
-        try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        try (PreparedStatement ps = conn.prepareStatement(insertSql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setInt(1, productId);
             ps.setString(2, optionName.trim());
+            ps.setInt(3, isPrimary ? 1 : 0);
             ps.executeUpdate();
 
             try (ResultSet keys = ps.getGeneratedKeys()) {
@@ -701,7 +721,1098 @@ public class ProductDAO {
     }
 
     // =========================================================================
-    // 4. YARDIMCI METOTLAR
+    // 4. ÜRÜN ZENGİNLEŞTİRME (ÇOKLU GÖRSEL, AÇIKLAMA BLOKLARI, TEKNİK ÖZELLİKLER)
+    // =========================================================================
+
+    public static class CompleteProductData {
+        private Product product;
+        private List<ProductOption> options = new ArrayList<>();
+        private List<ProductVariant> variants = new ArrayList<>();
+        private List<ProductImage> images = new ArrayList<>();
+        private List<ProductDescriptionBlock> descriptionBlocks = new ArrayList<>();
+        private List<ProductSpec> specs = new ArrayList<>();
+
+        public CompleteProductData() {
+        }
+
+        public CompleteProductData(Product product,
+                                   List<ProductOption> options,
+                                   List<ProductVariant> variants,
+                                   List<ProductImage> images,
+                                   List<ProductDescriptionBlock> descriptionBlocks,
+                                   List<ProductSpec> specs) {
+            this.product = product;
+            this.options = options != null ? options : new ArrayList<>();
+            this.variants = variants != null ? variants : new ArrayList<>();
+            this.images = images != null ? images : new ArrayList<>();
+            this.descriptionBlocks = descriptionBlocks != null ? descriptionBlocks : new ArrayList<>();
+            this.specs = specs != null ? specs : new ArrayList<>();
+        }
+
+        public Product getProduct() { return product; }
+        public void setProduct(Product product) { this.product = product; }
+
+        public List<ProductOption> getOptions() { return options; }
+        public void setOptions(List<ProductOption> options) {
+            this.options = options != null ? options : new ArrayList<>();
+        }
+
+        public List<ProductVariant> getVariants() { return variants; }
+        public void setVariants(List<ProductVariant> variants) {
+            this.variants = variants != null ? variants : new ArrayList<>();
+        }
+
+        public List<ProductImage> getImages() { return images; }
+        public void setImages(List<ProductImage> images) {
+            this.images = images != null ? images : new ArrayList<>();
+        }
+
+        public List<ProductDescriptionBlock> getDescriptionBlocks() { return descriptionBlocks; }
+        public void setDescriptionBlocks(List<ProductDescriptionBlock> descriptionBlocks) {
+            this.descriptionBlocks = descriptionBlocks != null ? descriptionBlocks : new ArrayList<>();
+        }
+
+        public List<ProductSpec> getSpecs() { return specs; }
+        public void setSpecs(List<ProductSpec> specs) {
+            this.specs = specs != null ? specs : new ArrayList<>();
+        }
+    }
+
+    public List<ProductImage> getProductImages(int productId) {
+        if (productId <= 0) {
+            return new ArrayList<>();
+        }
+
+        String sql = "SELECT pi.id, pi.product_id, pi.option_value_id, pi.variant_id, pi.image_path, pi.display_order, "
+                + "       pov.value_name, po.option_name, pv.display_name AS variant_display_name "
+                + "FROM product_images pi "
+                + "LEFT JOIN product_option_values pov ON pov.id = pi.option_value_id "
+                + "LEFT JOIN product_options po ON po.id = pov.option_id "
+                + "LEFT JOIN product_variants pv ON pv.id = pi.variant_id "
+                + "WHERE pi.product_id = ? "
+                + "ORDER BY pi.display_order ASC, pi.id ASC";
+
+        List<ProductImage> list = new ArrayList<>();
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, productId);
+
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ProductImage img = new ProductImage();
+                    img.setId(rs.getInt("id"));
+                    img.setProductId(rs.getInt("product_id"));
+                    int optValId = rs.getInt("option_value_id");
+                    img.setOptionValueId(rs.wasNull() ? null : optValId);
+                    int varId = rs.getInt("variant_id");
+                    img.setVariantId(rs.wasNull() ? null : varId);
+                    img.setOptionValueName(rs.getString("value_name"));
+                    img.setOptionName(rs.getString("option_name"));
+                    img.setVariantDisplayName(rs.getString("variant_display_name"));
+                    img.setImagePath(rs.getString("image_path"));
+                    img.setDisplayOrder(rs.getInt("display_order"));
+                    list.add(img);
+                }
+            }
+            return list;
+
+        } catch (SQLException e) {
+            throw new RuntimeException("Ürün görselleri getirilirken bir veritabanı hatası oluştu.", e);
+        }
+    }
+
+    public void replaceProductImages(int productId, List<ProductImage> images) {
+        requireCatalogPermission();
+        if (productId <= 0) {
+            throw new IllegalArgumentException("Görselleri güncellenecek geçerli bir ürün belirtilmelidir.");
+        }
+
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+        boolean previousAutoCommit = true;
+
+        try {
+            previousAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+
+            OptionValueLookup lookup = loadOptionValueLookup(conn, productId);
+            List<ProductVariant> existingVariants = getVariantsByProductId(productId, false);
+            replaceProductImagesInternal(conn, productId, images, lookup, existingVariants);
+
+            conn.commit();
+        } catch (RuntimeException e) {
+            rollbackQuietly(conn);
+            throw e;
+        } catch (SQLException e) {
+            rollbackQuietly(conn);
+            throw new RuntimeException("Ürün görselleri kaydedilirken bir veritabanı hatası oluştu.", e);
+        } finally {
+            restoreAutoCommit(conn, previousAutoCommit);
+        }
+    }
+
+    public List<ProductDescriptionBlock> getDescriptionBlocks(int productId) {
+        if (productId <= 0) {
+            return new ArrayList<>();
+        }
+
+        String sql = "SELECT id, product_id, layout_type, title, body_text, image_path, display_order "
+                + "FROM product_description_blocks "
+                + "WHERE product_id = ? "
+                + "ORDER BY display_order ASC, id ASC";
+
+        List<ProductDescriptionBlock> blocks = new ArrayList<>();
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, productId);
+
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ProductDescriptionBlock block = new ProductDescriptionBlock();
+                    block.setId(rs.getInt("id"));
+                    block.setProductId(rs.getInt("product_id"));
+                    block.setLayoutType(rs.getString("layout_type"));
+                    block.setTitle(rs.getString("title"));
+                    block.setBodyText(rs.getString("body_text"));
+                    block.setImagePath(rs.getString("image_path"));
+                    block.setDisplayOrder(rs.getInt("display_order"));
+                    blocks.add(block);
+                }
+            }
+            return blocks;
+
+        } catch (SQLException e) {
+            throw new RuntimeException("Ürün açıklama blokları getirilirken bir veritabanı hatası oluştu.", e);
+        }
+    }
+
+    public void replaceDescriptionBlocks(int productId, List<ProductDescriptionBlock> blocks) {
+        requireCatalogPermission();
+        if (productId <= 0) {
+            throw new IllegalArgumentException("Açıklama blokları güncellenecek geçerli bir ürün belirtilmelidir.");
+        }
+
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+        boolean previousAutoCommit = true;
+
+        try {
+            previousAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+
+            replaceDescriptionBlocksInternal(conn, productId, blocks);
+
+            conn.commit();
+        } catch (RuntimeException e) {
+            rollbackQuietly(conn);
+            throw e;
+        } catch (SQLException e) {
+            rollbackQuietly(conn);
+            throw new RuntimeException("Ürün açıklama blokları kaydedilirken bir veritabanı hatası oluştu.", e);
+        } finally {
+            restoreAutoCommit(conn, previousAutoCommit);
+        }
+    }
+
+    public List<ProductSpec> getProductSpecs(int productId) {
+        if (productId <= 0) {
+            return new ArrayList<>();
+        }
+
+        String sql = "SELECT id, product_id, spec_key, spec_value, display_order "
+                + "FROM product_specs "
+                + "WHERE product_id = ? "
+                + "ORDER BY display_order ASC, id ASC";
+
+        List<ProductSpec> specs = new ArrayList<>();
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, productId);
+
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ProductSpec spec = new ProductSpec();
+                    spec.setId(rs.getInt("id"));
+                    spec.setProductId(rs.getInt("product_id"));
+                    spec.setSpecKey(rs.getString("spec_key"));
+                    spec.setSpecValue(rs.getString("spec_value"));
+                    spec.setDisplayOrder(rs.getInt("display_order"));
+                    specs.add(spec);
+                }
+            }
+            return specs;
+
+        } catch (SQLException e) {
+            throw new RuntimeException("Ürün teknik özellikleri getirilirken bir veritabanı hatası oluştu.", e);
+        }
+    }
+
+    public void replaceProductSpecs(int productId, List<ProductSpec> specs) {
+        requireCatalogPermission();
+        if (productId <= 0) {
+            throw new IllegalArgumentException("Teknik özellikleri güncellenecek geçerli bir ürün belirtilmelidir.");
+        }
+
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+        boolean previousAutoCommit = true;
+
+        try {
+            previousAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+
+            replaceProductSpecsInternal(conn, productId, specs);
+
+            conn.commit();
+        } catch (RuntimeException e) {
+            rollbackQuietly(conn);
+            throw e;
+        } catch (SQLException e) {
+            rollbackQuietly(conn);
+            throw new RuntimeException("Ürün teknik özellikleri kaydedilirken bir veritabanı hatası oluştu.", e);
+        } finally {
+            restoreAutoCommit(conn, previousAutoCommit);
+        }
+    }
+
+    public int saveCompleteProduct(CompleteProductData data) {
+        if (data == null) {
+            throw new IllegalArgumentException("Kaydedilecek ürün verisi boş olamaz.");
+        }
+        return saveCompleteProduct(
+                data.getProduct(),
+                data.getOptions(),
+                data.getVariants(),
+                data.getImages(),
+                data.getDescriptionBlocks(),
+                data.getSpecs()
+        );
+    }
+
+    /**
+     * Yeni ürün eklerken veya mevcut ürünü düzenlerken tek bir atomik transaction içinde
+     * ana ürünü, çoklu ana/alt seçenek gruplarını, seçenek değerlerini, varyantları (sipariş FK korumalı),
+     * kombinasyon bazlı çoklu görselleri, zengin açıklama bloklarını ve teknik özellikleri kaydeder/günceller.
+     */
+    public int saveCompleteProduct(Product product,
+                                   List<ProductOption> options,
+                                   List<ProductVariant> variants,
+                                   List<ProductImage> images,
+                                   List<ProductDescriptionBlock> descriptionBlocks,
+                                   List<ProductSpec> specs) {
+        requireCatalogPermission();
+        validateProduct(product);
+        if (variants == null || variants.isEmpty()) {
+            throw new IllegalArgumentException("Ürün kaydedilirken en az bir varyant belirtilmelidir.");
+        }
+        for (ProductVariant v : variants) {
+            if (v == null) {
+                throw new IllegalArgumentException("Varyant bilgisi boş olamaz.");
+            }
+            if (v.getPrice() < 0) {
+                throw new IllegalArgumentException("Varyant fiyatı 0'dan küçük olamaz.");
+            }
+            if (v.getStock() < 0) {
+                throw new IllegalArgumentException("Stok miktarı 0'dan küçük olamaz.");
+            }
+        }
+
+        Connection conn = DatabaseConnection.getInstance().getConnection();
+        boolean previousAutoCommit = true;
+
+        try {
+            previousAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+
+            // 1. Ana Ürünü Ekle veya Güncelle
+            int productId = saveOrUpdateMainProductInternal(conn, product);
+
+            // 2. Çoklu Ana ve Alt Seçenek Gruplarını + Değerlerini Kayıpsız Senkronize Et
+            OptionValueLookup lookup = syncProductOptionsInternal(conn, productId, options);
+
+            // 3. Varyantları Sipariş Geçmişi (order_items FK) Korumalı Senkronize Et
+            syncProductVariantsInternal(conn, productId, variants, lookup);
+
+            // 4. Çoklu Görselleri (option_value_id & variant_id eşleştirmesiyle) Senkronize Et
+            replaceProductImagesInternal(conn, productId, images, lookup, variants);
+            if (trimOrNull(product.getImagePath()) == null && images != null) {
+                for (ProductImage img : images) {
+                    String path = img != null ? trimOrNull(img.getImagePath()) : null;
+                    if (path != null) {
+                        try (PreparedStatement coverPs = conn.prepareStatement(
+                                "UPDATE products SET image_path = ? WHERE id = ?")) {
+                            coverPs.setString(1, path);
+                            coverPs.setInt(2, productId);
+                            coverPs.executeUpdate();
+                        }
+                        product.setImagePath(path);
+                        break;
+                    }
+                }
+            }
+
+            // 5. Açıklama Bloklarını Senkronize Et
+            replaceDescriptionBlocksInternal(conn, productId, descriptionBlocks);
+
+            // 6. Teknik Özellikleri Senkronize Et
+            replaceProductSpecsInternal(conn, productId, specs);
+
+            conn.commit();
+            return productId;
+
+        } catch (RuntimeException e) {
+            rollbackQuietly(conn);
+            throw e;
+        } catch (SQLException e) {
+            rollbackQuietly(conn);
+            if (isUniqueViolation(e)) {
+                throw new IllegalArgumentException("Aynı isimde mükerrer seçenek veya seçenek değeri tanımlanamaz.");
+            }
+            throw new RuntimeException("Ürün ve zenginleştirilmiş detayları kaydedilirken bir veritabanı hatası oluştu.", e);
+        } finally {
+            restoreAutoCommit(conn, previousAutoCommit);
+        }
+    }
+
+    private int saveOrUpdateMainProductInternal(Connection conn, Product product) throws SQLException {
+        if (product.getId() <= 0) {
+            Integer createdBy = product.getCreatedBy();
+            if (createdBy == null && SessionManager.getInstance().isLoggedIn()) {
+                createdBy = SessionManager.getInstance().getCurrentUser().getId();
+                product.setCreatedBy(createdBy);
+            }
+
+            String sql = "INSERT INTO products "
+                    + "(category_id, brand, name, description, image_path, is_active, pc_part_type, created_at, created_by) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now', 'localtime')), ?)";
+
+            try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+                ps.setInt(1, product.getCategoryId());
+                ps.setString(2, defaultIfBlank(product.getBrand(), "LUNEN"));
+                ps.setString(3, product.getName().trim());
+                ps.setString(4, trimOrNull(product.getDescription()));
+                ps.setString(5, trimOrNull(product.getImagePath()));
+                ps.setInt(6, product.isActive() ? 1 : 0);
+                ps.setString(7, trimOrNull(product.getPcPartType()));
+
+                String createdAt = trimOrNull(product.getCreatedAt());
+                if (createdAt == null) {
+                    ps.setNull(8, Types.VARCHAR);
+                } else {
+                    ps.setString(8, createdAt);
+                }
+
+                if (createdBy == null) {
+                    ps.setNull(9, Types.INTEGER);
+                } else {
+                    ps.setInt(9, createdBy);
+                }
+
+                ps.executeUpdate();
+
+                try (ResultSet keys = ps.getGeneratedKeys()) {
+                    if (keys.next()) {
+                        int generatedId = keys.getInt(1);
+                        product.setId(generatedId);
+                        return generatedId;
+                    }
+                }
+                throw new SQLException("Ürün eklendi ancak ID alınamadı.");
+            }
+        } else {
+            String sql = "UPDATE products "
+                    + "SET category_id = ?, brand = ?, name = ?, description = ?, "
+                    + "    image_path = ?, is_active = ?, pc_part_type = ? "
+                    + "WHERE id = ?";
+
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, product.getCategoryId());
+                ps.setString(2, defaultIfBlank(product.getBrand(), "LUNEN"));
+                ps.setString(3, product.getName().trim());
+                ps.setString(4, trimOrNull(product.getDescription()));
+                ps.setString(5, trimOrNull(product.getImagePath()));
+                ps.setInt(6, product.isActive() ? 1 : 0);
+                ps.setString(7, trimOrNull(product.getPcPartType()));
+                ps.setInt(8, product.getId());
+
+                int affected = ps.executeUpdate();
+                if (affected == 0) {
+                    throw new IllegalArgumentException("Güncellenecek ürün bulunamadı.");
+                }
+                return product.getId();
+            }
+        }
+    }
+
+    private static final class OptionValueLookup {
+        final Set<Integer> validValueIds = new HashSet<>();
+        final Map<String, Map<String, Integer>> byOptionAndValue = new LinkedHashMap<>();
+        final Map<String, Integer> primaryOptionValues = new LinkedHashMap<>();
+        final Map<String, Integer> anyOptionValues = new LinkedHashMap<>();
+
+        void register(String optionName, boolean isPrimary, String valueName, int valueId) {
+            validValueIds.add(valueId);
+            String optKey = optionName.trim().toLowerCase(Locale.ROOT);
+            String valKey = valueName.trim().toLowerCase(Locale.ROOT);
+            byOptionAndValue.computeIfAbsent(optKey, k -> new LinkedHashMap<>()).put(valKey, valueId);
+            if (isPrimary) {
+                primaryOptionValues.putIfAbsent(valKey, valueId);
+            }
+            anyOptionValues.putIfAbsent(valKey, valueId);
+        }
+
+        Integer resolveForVariantOption(String optionName, String valueName) {
+            if (optionName == null || valueName == null) {
+                return null;
+            }
+            Map<String, Integer> valMap = byOptionAndValue.get(optionName.trim().toLowerCase(Locale.ROOT));
+            if (valMap == null) {
+                return null;
+            }
+            return valMap.get(valueName.trim().toLowerCase(Locale.ROOT));
+        }
+
+        Integer resolveForImage(ProductImage img) {
+            if (img.getOptionValueId() != null && validValueIds.contains(img.getOptionValueId())) {
+                return img.getOptionValueId();
+            }
+            if (img.getOptionValueName() != null && !img.getOptionValueName().trim().isEmpty()) {
+                String valKey = img.getOptionValueName().trim().toLowerCase(Locale.ROOT);
+                if (img.getOptionName() != null && !img.getOptionName().trim().isEmpty()) {
+                    Integer exact = resolveForVariantOption(img.getOptionName(), img.getOptionValueName());
+                    if (exact != null) {
+                        return exact;
+                    }
+                }
+                Integer primaryMatch = primaryOptionValues.get(valKey);
+                if (primaryMatch != null) {
+                    return primaryMatch;
+                }
+                return anyOptionValues.get(valKey);
+            }
+            return null;
+        }
+    }
+
+    private OptionValueLookup loadOptionValueLookup(Connection conn, int productId) throws SQLException {
+        OptionValueLookup lookup = new OptionValueLookup();
+        String sql = "SELECT po.option_name, po.is_primary, pov.id AS value_id, pov.value_name "
+                + "FROM product_options po "
+                + "JOIN product_option_values pov ON pov.option_id = po.id "
+                + "WHERE po.product_id = ? "
+                + "ORDER BY po.is_primary DESC, po.id ASC, pov.id ASC";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, productId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    lookup.register(
+                            rs.getString("option_name"),
+                            rs.getInt("is_primary") == 1,
+                            rs.getString("value_name"),
+                            rs.getInt("value_id")
+                    );
+                }
+            }
+        }
+        return lookup;
+    }
+
+    private OptionValueLookup syncProductOptionsInternal(Connection conn, int productId,
+                                                         List<ProductOption> incomingOptions) throws SQLException {
+        List<ProductOption> cleanOptions = new ArrayList<>();
+        if (incomingOptions != null) {
+            for (ProductOption opt : incomingOptions) {
+                if (opt != null) {
+                    if (opt.getOptionName() == null || opt.getOptionName().trim().isEmpty()) {
+                        throw new IllegalArgumentException("Seçenek grubu adı boş bırakılamaz.");
+                    }
+                    cleanOptions.add(opt);
+                }
+            }
+        }
+
+        // Birden fazla ana (görsel) seçenek grubuna izin verilir; hiçbiri seçili değilse ilki varsayılan olur
+        if (!cleanOptions.isEmpty() && cleanOptions.stream().noneMatch(ProductOption::isPrimary)) {
+            cleanOptions.get(0).setPrimary(true);
+        }
+
+        Map<Integer, String> existingOptById = new LinkedHashMap<>();
+        Map<String, Integer> existingOptIdByLowerName = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT id, option_name FROM product_options WHERE product_id = ? ORDER BY id ASC")) {
+            ps.setInt(1, productId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    int id = rs.getInt("id");
+                    String name = rs.getString("option_name");
+                    existingOptById.put(id, name);
+                    existingOptIdByLowerName.put(name.trim().toLowerCase(Locale.ROOT), id);
+                }
+            }
+        }
+
+        Set<Integer> claimedOptionIds = new HashSet<>();
+        int[] matchedOptionIds = new int[cleanOptions.size()];
+
+        for (int i = 0; i < cleanOptions.size(); i++) {
+            ProductOption opt = cleanOptions.get(i);
+            int matchedId = 0;
+            if (opt.getId() > 0 && existingOptById.containsKey(opt.getId()) && !claimedOptionIds.contains(opt.getId())) {
+                matchedId = opt.getId();
+            } else {
+                Integer byName = existingOptIdByLowerName.get(opt.getOptionName().trim().toLowerCase(Locale.ROOT));
+                if (byName != null && !claimedOptionIds.contains(byName)) {
+                    matchedId = byName;
+                }
+            }
+            if (matchedId > 0) {
+                claimedOptionIds.add(matchedId);
+                matchedOptionIds[i] = matchedId;
+            }
+        }
+
+        try (PreparedStatement delOptPs = conn.prepareStatement("DELETE FROM product_options WHERE id = ?")) {
+            for (Integer oldId : existingOptById.keySet()) {
+                if (!claimedOptionIds.contains(oldId)) {
+                    delOptPs.setInt(1, oldId);
+                    delOptPs.executeUpdate();
+                }
+            }
+        }
+
+        try (PreparedStatement tmpPs = conn.prepareStatement("UPDATE product_options SET option_name = ? WHERE id = ?")) {
+            for (Integer keptId : claimedOptionIds) {
+                tmpPs.setString(1, "__tmp_opt_" + keptId);
+                tmpPs.setInt(2, keptId);
+                tmpPs.executeUpdate();
+            }
+        }
+
+        OptionValueLookup lookup = new OptionValueLookup();
+
+        for (int i = 0; i < cleanOptions.size(); i++) {
+            ProductOption opt = cleanOptions.get(i);
+            String optName = opt.getOptionName().trim();
+            int optionId = matchedOptionIds[i];
+
+            if (optionId > 0) {
+                try (PreparedStatement updPs = conn.prepareStatement(
+                        "UPDATE product_options SET option_name = ?, is_primary = ? WHERE id = ?")) {
+                    updPs.setString(1, optName);
+                    updPs.setInt(2, opt.isPrimary() ? 1 : 0);
+                    updPs.setInt(3, optionId);
+                    updPs.executeUpdate();
+                }
+            } else {
+                try (PreparedStatement insPs = conn.prepareStatement(
+                        "INSERT INTO product_options (product_id, option_name, is_primary) VALUES (?, ?, ?)",
+                        Statement.RETURN_GENERATED_KEYS)) {
+                    insPs.setInt(1, productId);
+                    insPs.setString(2, optName);
+                    insPs.setInt(3, opt.isPrimary() ? 1 : 0);
+                    insPs.executeUpdate();
+                    try (ResultSet keys = insPs.getGeneratedKeys()) {
+                        if (!keys.next()) {
+                            throw new SQLException("Seçenek grubu eklendi ancak ID alınamadı.");
+                        }
+                        optionId = keys.getInt(1);
+                    }
+                }
+            }
+
+            opt.setId(optionId);
+            opt.setProductId(productId);
+
+            syncOptionValuesInternal(conn, opt, lookup);
+        }
+
+        return lookup;
+    }
+
+    private void syncOptionValuesInternal(Connection conn, ProductOption opt, OptionValueLookup lookup) throws SQLException {
+        int optionId = opt.getId();
+        List<ProductOptionValue> cleanValues = new ArrayList<>();
+        if (opt.getValues() != null) {
+            for (ProductOptionValue val : opt.getValues()) {
+                if (val != null) {
+                    if (val.getValueName() == null || val.getValueName().trim().isEmpty()) {
+                        throw new IllegalArgumentException("'" + opt.getOptionName() + "' seçeneği için boş değer girilemez.");
+                    }
+                    cleanValues.add(val);
+                }
+            }
+        }
+
+        Map<Integer, String> existingValById = new LinkedHashMap<>();
+        Map<String, Integer> existingValIdByLowerName = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT id, value_name FROM product_option_values WHERE option_id = ? ORDER BY id ASC")) {
+            ps.setInt(1, optionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    int id = rs.getInt("id");
+                    String valName = rs.getString("value_name");
+                    existingValById.put(id, valName);
+                    existingValIdByLowerName.put(valName.trim().toLowerCase(Locale.ROOT), id);
+                }
+            }
+        }
+
+        Set<Integer> claimedValueIds = new HashSet<>();
+        int[] matchedValIds = new int[cleanValues.size()];
+
+        for (int i = 0; i < cleanValues.size(); i++) {
+            ProductOptionValue val = cleanValues.get(i);
+            int matchedId = 0;
+            if (val.getId() > 0 && existingValById.containsKey(val.getId()) && !claimedValueIds.contains(val.getId())) {
+                matchedId = val.getId();
+            } else {
+                Integer byName = existingValIdByLowerName.get(val.getValueName().trim().toLowerCase(Locale.ROOT));
+                if (byName != null && !claimedValueIds.contains(byName)) {
+                    matchedId = byName;
+                }
+            }
+            if (matchedId > 0) {
+                claimedValueIds.add(matchedId);
+                matchedValIds[i] = matchedId;
+            }
+        }
+
+        try (PreparedStatement delValPs = conn.prepareStatement("DELETE FROM product_option_values WHERE id = ?")) {
+            for (Integer oldId : existingValById.keySet()) {
+                if (!claimedValueIds.contains(oldId)) {
+                    delValPs.setInt(1, oldId);
+                    delValPs.executeUpdate();
+                }
+            }
+        }
+
+        try (PreparedStatement tmpValPs = conn.prepareStatement("UPDATE product_option_values SET value_name = ? WHERE id = ?")) {
+            for (Integer keptId : claimedValueIds) {
+                tmpValPs.setString(1, "__tmp_val_" + keptId);
+                tmpValPs.setInt(2, keptId);
+                tmpValPs.executeUpdate();
+            }
+        }
+
+        for (int i = 0; i < cleanValues.size(); i++) {
+            ProductOptionValue val = cleanValues.get(i);
+            String valName = val.getValueName().trim();
+            int valueId = matchedValIds[i];
+
+            if (valueId > 0) {
+                try (PreparedStatement updPs = conn.prepareStatement(
+                        "UPDATE product_option_values SET value_name = ? WHERE id = ?")) {
+                    updPs.setString(1, valName);
+                    updPs.setInt(2, valueId);
+                    updPs.executeUpdate();
+                }
+            } else {
+                try (PreparedStatement insPs = conn.prepareStatement(
+                        "INSERT INTO product_option_values (option_id, value_name) VALUES (?, ?)",
+                        Statement.RETURN_GENERATED_KEYS)) {
+                    insPs.setInt(1, optionId);
+                    insPs.setString(2, valName);
+                    insPs.executeUpdate();
+                    try (ResultSet keys = insPs.getGeneratedKeys()) {
+                        if (!keys.next()) {
+                            throw new SQLException("Seçenek değeri eklendi ancak ID alınamadı.");
+                        }
+                        valueId = keys.getInt(1);
+                    }
+                }
+            }
+
+            val.setId(valueId);
+            val.setOptionId(optionId);
+            lookup.register(opt.getOptionName().trim(), opt.isPrimary(), valName, valueId);
+        }
+    }
+
+    private void syncProductVariantsInternal(Connection conn, int productId,
+                                             List<ProductVariant> incomingVariants,
+                                             OptionValueLookup lookup) throws SQLException {
+        Map<Integer, String> existingVariants = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT id, display_name FROM product_variants WHERE product_id = ? ORDER BY id ASC")) {
+            ps.setInt(1, productId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    existingVariants.put(rs.getInt("id"), rs.getString("display_name"));
+                }
+            }
+        }
+
+        Set<Integer> claimedVariantIds = new HashSet<>();
+        int[] matchedVariantIds = new int[incomingVariants.size()];
+
+        for (int i = 0; i < incomingVariants.size(); i++) {
+            ProductVariant v = incomingVariants.get(i);
+            if (v.getId() > 0 && existingVariants.containsKey(v.getId()) && !claimedVariantIds.contains(v.getId())) {
+                matchedVariantIds[i] = v.getId();
+                claimedVariantIds.add(v.getId());
+            }
+        }
+
+        for (int i = 0; i < incomingVariants.size(); i++) {
+            if (matchedVariantIds[i] > 0) {
+                continue;
+            }
+            ProductVariant v = incomingVariants.get(i);
+            String targetName = defaultIfBlank(v.getDisplayName(), "Standart").toLowerCase(Locale.ROOT);
+            for (Map.Entry<Integer, String> entry : existingVariants.entrySet()) {
+                int existingId = entry.getKey();
+                if (claimedVariantIds.contains(existingId)) {
+                    continue;
+                }
+                String existingName = defaultIfBlank(entry.getValue(), "Standart").toLowerCase(Locale.ROOT);
+                if (targetName.equals(existingName)) {
+                    matchedVariantIds[i] = existingId;
+                    claimedVariantIds.add(existingId);
+                    break;
+                }
+            }
+        }
+
+        String updateVarSql = "UPDATE product_variants "
+                + "SET display_name = ?, price = ?, stock = ?, image_path = ?, is_active = ? "
+                + "WHERE id = ? AND product_id = ?";
+        String insertVarSql = "INSERT INTO product_variants "
+                + "(product_id, display_name, price, stock, image_path, is_active) "
+                + "VALUES (?, ?, ?, ?, ?, ?)";
+        String clearLinksSql = "DELETE FROM variant_option_values WHERE variant_id = ?";
+        String insertLinkSql = "INSERT OR IGNORE INTO variant_option_values (variant_id, option_value_id) VALUES (?, ?)";
+
+        try (PreparedStatement updPs = conn.prepareStatement(updateVarSql);
+             PreparedStatement insPs = conn.prepareStatement(insertVarSql, Statement.RETURN_GENERATED_KEYS);
+             PreparedStatement clrLinkPs = conn.prepareStatement(clearLinksSql);
+             PreparedStatement insLinkPs = conn.prepareStatement(insertLinkSql)) {
+
+            for (int i = 0; i < incomingVariants.size(); i++) {
+                ProductVariant v = incomingVariants.get(i);
+                v.setProductId(productId);
+                String dispName = defaultIfBlank(v.getDisplayName(), "Standart");
+                int variantId = matchedVariantIds[i];
+
+                if (variantId > 0) {
+                    updPs.setString(1, dispName);
+                    updPs.setDouble(2, v.getPrice());
+                    updPs.setInt(3, v.getStock());
+                    updPs.setString(4, trimOrNull(v.getImagePath()));
+                    updPs.setInt(5, v.isActive() ? 1 : 0);
+                    updPs.setInt(6, variantId);
+                    updPs.setInt(7, productId);
+                    updPs.executeUpdate();
+                } else {
+                    insPs.setInt(1, productId);
+                    insPs.setString(2, dispName);
+                    insPs.setDouble(3, v.getPrice());
+                    insPs.setInt(4, v.getStock());
+                    insPs.setString(5, trimOrNull(v.getImagePath()));
+                    insPs.setInt(6, v.isActive() ? 1 : 0);
+                    insPs.executeUpdate();
+                    try (ResultSet keys = insPs.getGeneratedKeys()) {
+                        if (!keys.next()) {
+                            throw new SQLException("Varyant eklendi ancak ID alınamadı.");
+                        }
+                        variantId = keys.getInt(1);
+                    }
+                }
+                v.setId(variantId);
+
+                clrLinkPs.setInt(1, variantId);
+                clrLinkPs.executeUpdate();
+
+                if (v.getOptions() != null && !v.getOptions().isEmpty()) {
+                    for (Map.Entry<String, String> optEntry : v.getOptions().entrySet()) {
+                        Integer optValId = lookup.resolveForVariantOption(optEntry.getKey(), optEntry.getValue());
+                        if (optValId != null && optValId > 0) {
+                            insLinkPs.setInt(1, variantId);
+                            insLinkPs.setInt(2, optValId);
+                            insLinkPs.executeUpdate();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Kaldırılan mevcut varyantlar: Siparişi varsa pasife al, siparişi yoksa tamamen sil
+        try (PreparedStatement checkOrderPs = conn.prepareStatement(
+                "SELECT COUNT(*) FROM order_items WHERE variant_id = ?");
+             PreparedStatement clearCartPs = conn.prepareStatement(
+                     "DELETE FROM cart_items WHERE variant_id = ?");
+             PreparedStatement clearLinksPs = conn.prepareStatement(
+                     "DELETE FROM variant_option_values WHERE variant_id = ?");
+             PreparedStatement deactivateVarPs = conn.prepareStatement(
+                     "UPDATE product_variants SET is_active = 0 WHERE id = ?");
+             PreparedStatement deleteVarPs = conn.prepareStatement(
+                     "DELETE FROM product_variants WHERE id = ?")) {
+
+            for (Integer oldVarId : existingVariants.keySet()) {
+                if (claimedVariantIds.contains(oldVarId)) {
+                    continue;
+                }
+
+                boolean usedInOrders = false;
+                checkOrderPs.setInt(1, oldVarId);
+                try (ResultSet rs = checkOrderPs.executeQuery()) {
+                    if (rs.next() && rs.getInt(1) > 0) {
+                        usedInOrders = true;
+                    }
+                }
+
+                clearCartPs.setInt(1, oldVarId);
+                clearCartPs.executeUpdate();
+
+                clearLinksPs.setInt(1, oldVarId);
+                clearLinksPs.executeUpdate();
+
+                if (usedInOrders) {
+                    deactivateVarPs.setInt(1, oldVarId);
+                    deactivateVarPs.executeUpdate();
+                } else {
+                    deleteVarPs.setInt(1, oldVarId);
+                    deleteVarPs.executeUpdate();
+                }
+            }
+        }
+    }
+
+    private void replaceProductImagesInternal(Connection conn, int productId,
+                                              List<ProductImage> images,
+                                              OptionValueLookup lookup,
+                                              List<ProductVariant> savedVariants) throws SQLException {
+        try (PreparedStatement delPs = conn.prepareStatement("DELETE FROM product_images WHERE product_id = ?")) {
+            delPs.setInt(1, productId);
+            delPs.executeUpdate();
+        }
+
+        if (images == null || images.isEmpty()) {
+            return;
+        }
+
+        Set<Integer> validVariantIds = new HashSet<>();
+        if (savedVariants != null) {
+            for (ProductVariant v : savedVariants) {
+                if (v != null && v.getId() > 0) {
+                    validVariantIds.add(v.getId());
+                }
+            }
+        }
+
+        String insertSql = "INSERT INTO product_images "
+                + "(product_id, option_value_id, variant_id, image_path, display_order) "
+                + "VALUES (?, ?, ?, ?, ?)";
+
+        try (PreparedStatement insPs = conn.prepareStatement(insertSql, Statement.RETURN_GENERATED_KEYS)) {
+            int orderCounter = 0;
+            for (ProductImage img : images) {
+                if (img == null) {
+                    continue;
+                }
+                String path = trimOrNull(img.getImagePath());
+                if (path == null) {
+                    continue;
+                }
+
+                Integer optValId = lookup != null ? lookup.resolveForImage(img) : img.getOptionValueId();
+                Integer variantId = resolveVariantIdForImage(img, savedVariants, validVariantIds);
+                int displayOrder = (img.getDisplayOrder() == 0 && orderCounter > 0)
+                        ? orderCounter
+                        : img.getDisplayOrder();
+
+                insPs.setInt(1, productId);
+                if (optValId == null || optValId <= 0) {
+                    insPs.setNull(2, Types.INTEGER);
+                } else {
+                    insPs.setInt(2, optValId);
+                }
+                if (variantId == null || variantId <= 0) {
+                    insPs.setNull(3, Types.INTEGER);
+                } else {
+                    insPs.setInt(3, variantId);
+                }
+                insPs.setString(4, path);
+                insPs.setInt(5, displayOrder);
+                insPs.executeUpdate();
+
+                try (ResultSet keys = insPs.getGeneratedKeys()) {
+                    if (keys.next()) {
+                        img.setId(keys.getInt(1));
+                    }
+                }
+                img.setProductId(productId);
+                img.setOptionValueId(optValId);
+                img.setVariantId(variantId);
+                img.setDisplayOrder(displayOrder);
+                orderCounter++;
+            }
+        }
+    }
+
+    private Integer resolveVariantIdForImage(ProductImage img,
+                                             List<ProductVariant> savedVariants,
+                                             Set<Integer> validVariantIds) {
+        if (img.getVariantId() != null && validVariantIds.contains(img.getVariantId())) {
+            return img.getVariantId();
+        }
+        if (savedVariants == null || savedVariants.isEmpty()) {
+            return null;
+        }
+        Map<String, String> targetVisuals = img.getVisualOptionValues();
+        if (targetVisuals != null && !targetVisuals.isEmpty()) {
+            for (ProductVariant v : savedVariants) {
+                if (v == null || v.getId() <= 0 || v.getOptions() == null) continue;
+                boolean matchesAll = true;
+                for (Map.Entry<String, String> req : targetVisuals.entrySet()) {
+                    String actual = findCaseInsensitiveOption(v.getOptions(), req.getKey());
+                    if (actual == null || !actual.equalsIgnoreCase(req.getValue())) {
+                        matchesAll = false;
+                        break;
+                    }
+                }
+                if (matchesAll) {
+                    return v.getId();
+                }
+            }
+        }
+        String disp = trimOrNull(img.getVariantDisplayName());
+        if (disp != null) {
+            for (ProductVariant v : savedVariants) {
+                if (v != null && v.getId() > 0 && disp.equalsIgnoreCase(trimOrNull(v.getDisplayName()))) {
+                    return v.getId();
+                }
+            }
+        }
+        return null;
+    }
+
+    private String findCaseInsensitiveOption(Map<String, String> map, String key) {
+        if (map == null || key == null) return null;
+        for (Map.Entry<String, String> e : map.entrySet()) {
+            if (e.getKey() != null && e.getKey().trim().equalsIgnoreCase(key.trim())) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    private void replaceDescriptionBlocksInternal(Connection conn, int productId,
+                                                  List<ProductDescriptionBlock> blocks) throws SQLException {
+        try (PreparedStatement delPs = conn.prepareStatement(
+                "DELETE FROM product_description_blocks WHERE product_id = ?")) {
+            delPs.setInt(1, productId);
+            delPs.executeUpdate();
+        }
+
+        if (blocks == null || blocks.isEmpty()) {
+            return;
+        }
+
+        String insertSql = "INSERT INTO product_description_blocks "
+                + "(product_id, layout_type, title, body_text, image_path, display_order) "
+                + "VALUES (?, ?, ?, ?, ?, ?)";
+
+        try (PreparedStatement insPs = conn.prepareStatement(insertSql, Statement.RETURN_GENERATED_KEYS)) {
+            int orderCounter = 0;
+            for (ProductDescriptionBlock block : blocks) {
+                if (block == null) {
+                    continue;
+                }
+                String layout = defaultIfBlank(block.getLayoutType(), ProductDescriptionBlock.LAYOUT_GRID_CARD)
+                        .toUpperCase(Locale.ROOT);
+                if (!ProductDescriptionBlock.LAYOUT_FULL_BANNER.equals(layout)
+                        && !ProductDescriptionBlock.LAYOUT_GRID_CARD.equals(layout)
+                        && !ProductDescriptionBlock.LAYOUT_TEXT_ONLY.equals(layout)) {
+                    throw new IllegalArgumentException("Geçersiz açıklama bloğu düzeni: " + layout);
+                }
+
+                String title = trimOrNull(block.getTitle());
+                String body = trimOrNull(block.getBodyText());
+                String imgPath = trimOrNull(block.getImagePath());
+                if (title == null && body == null && imgPath == null) {
+                    continue;
+                }
+
+                int displayOrder = (block.getDisplayOrder() == 0 && orderCounter > 0)
+                        ? orderCounter
+                        : block.getDisplayOrder();
+
+                insPs.setInt(1, productId);
+                insPs.setString(2, layout);
+                if (title == null) insPs.setNull(3, Types.VARCHAR); else insPs.setString(3, title);
+                if (body == null) insPs.setNull(4, Types.VARCHAR); else insPs.setString(4, body);
+                if (imgPath == null) insPs.setNull(5, Types.VARCHAR); else insPs.setString(5, imgPath);
+                insPs.setInt(6, displayOrder);
+                insPs.executeUpdate();
+
+                try (ResultSet keys = insPs.getGeneratedKeys()) {
+                    if (keys.next()) {
+                        block.setId(keys.getInt(1));
+                    }
+                }
+                block.setProductId(productId);
+                block.setLayoutType(layout);
+                block.setDisplayOrder(displayOrder);
+                orderCounter++;
+            }
+        }
+    }
+
+    private void replaceProductSpecsInternal(Connection conn, int productId,
+                                             List<ProductSpec> specs) throws SQLException {
+        try (PreparedStatement delPs = conn.prepareStatement("DELETE FROM product_specs WHERE product_id = ?")) {
+            delPs.setInt(1, productId);
+            delPs.executeUpdate();
+        }
+
+        if (specs == null || specs.isEmpty()) {
+            return;
+        }
+
+        String insertSql = "INSERT INTO product_specs "
+                + "(product_id, spec_key, spec_value, display_order) "
+                + "VALUES (?, ?, ?, ?)";
+
+        try (PreparedStatement insPs = conn.prepareStatement(insertSql, Statement.RETURN_GENERATED_KEYS)) {
+            int orderCounter = 0;
+            for (ProductSpec spec : specs) {
+                if (spec == null) {
+                    continue;
+                }
+                String key = trimOrNull(spec.getSpecKey());
+                String val = trimOrNull(spec.getSpecValue());
+                if (key == null && val == null) {
+                    continue;
+                }
+                if (key == null || val == null) {
+                    throw new IllegalArgumentException("Teknik özellik adı ve değeri boş bırakılamaz.");
+                }
+
+                int displayOrder = (spec.getDisplayOrder() == 0 && orderCounter > 0)
+                        ? orderCounter
+                        : spec.getDisplayOrder();
+
+                insPs.setInt(1, productId);
+                insPs.setString(2, key);
+                insPs.setString(3, val);
+                insPs.setInt(4, displayOrder);
+                insPs.executeUpdate();
+
+                try (ResultSet keys = insPs.getGeneratedKeys()) {
+                    if (keys.next()) {
+                        spec.setId(keys.getInt(1));
+                    }
+                }
+                spec.setProductId(productId);
+                spec.setDisplayOrder(displayOrder);
+                orderCounter++;
+            }
+        }
+    }
+
+    // =========================================================================
+    // 5. YARDIMCI METOTLAR
     // =========================================================================
 
     private void requireCatalogPermission() {
@@ -730,7 +1841,7 @@ public class ProductDAO {
                 + "JOIN product_option_values pov ON pov.id = vov.option_value_id "
                 + "JOIN product_options po ON po.id = pov.option_id "
                 + "WHERE vov.variant_id IN (" + placeholders + ") "
-                + "ORDER BY po.id ASC, pov.id ASC";
+                + "ORDER BY po.is_primary DESC, po.id ASC, pov.id ASC";
 
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             int idx = 1;
