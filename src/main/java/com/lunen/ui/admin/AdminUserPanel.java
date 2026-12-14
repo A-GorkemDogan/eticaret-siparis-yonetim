@@ -27,13 +27,14 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Sistem Yöneticisi (ADMIN) için Kullanıcı & Rol Yönetimi ekranı.
+ * Yalnızca MANAGE_USERS yetkisine sahip yöneticiler erişebilir; yöneticinin kendi rolünü
+ * değiştirmesi hem arayüzde hem UserDAO katmanında engellenir.
  */
 public class AdminUserPanel extends JPanel {
 
@@ -337,22 +338,41 @@ public class AdminUserPanel extends JPanel {
         if (modelRow < 0 || modelRow >= displayedUsers.size()) return;
 
         selectedUser = displayedUsers.get(modelRow);
-        selectedUserInfoLabel.setText("Seçili: " + selectedUser.getFullName() + " (" + selectedUser.getEmail() + ")");
         for (int i = 0; i < ASSIGNABLE_ROLES.length; i++) {
             if (ASSIGNABLE_ROLES[i].code().equalsIgnoreCase(selectedUser.getRole())) {
                 editRoleCombo.setSelectedIndex(i);
                 break;
             }
         }
-        editRoleCombo.setEnabled(true);
-        updateRoleBtn.setEnabled(true);
-        roleStatusLabel.setText(" ");
+
+        User currentUser = SessionManager.getInstance().getCurrentUser();
+        boolean isSelf = currentUser != null && currentUser.getId() == selectedUser.getId();
+        boolean canManage = SessionManager.getInstance().hasPermission(Permission.MANAGE_USERS);
+
+        if (isSelf) {
+            selectedUserInfoLabel.setText("Seçili: " + selectedUser.getFullName() + " (Mevcut Oturumunuz)");
+            editRoleCombo.setEnabled(false);
+            updateRoleBtn.setEnabled(false);
+            roleStatusLabel.setForeground(LunenTheme.INFO);
+            roleStatusLabel.setText("Güvenlik kuralı: Kendi yönetici (ADMIN) rolünüzü değiştiremezsiniz.");
+        } else {
+            selectedUserInfoLabel.setText("Seçili: " + selectedUser.getFullName() + " (" + selectedUser.getEmail() + ")");
+            editRoleCombo.setEnabled(canManage);
+            updateRoleBtn.setEnabled(canManage);
+            roleStatusLabel.setText(" ");
+        }
     }
 
     private void handleUpdateRole() {
         if (selectedUser == null) return;
         RoleItem chosen = (RoleItem) editRoleCombo.getSelectedItem();
         if (chosen == null) return;
+
+        if (chosen.code().equalsIgnoreCase(selectedUser.getRole())) {
+            roleStatusLabel.setForeground(LunenTheme.INFO);
+            roleStatusLabel.setText("Kullanıcı zaten '" + chosen.label() + "' rolüne sahip.");
+            return;
+        }
 
         try {
             userDAO.updateUserRole(selectedUser.getId(), chosen.code());

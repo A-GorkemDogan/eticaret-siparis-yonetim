@@ -2,6 +2,7 @@ package com.lunen.ui.theme;
 
 import com.lunen.model.OrderStatus;
 
+import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
@@ -9,38 +10,46 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
+import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSeparator;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.table.JTableHeader;
+import java.awt.AWTEvent;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.File;
 import java.awt.Insets;
 import java.awt.LayoutManager;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Toolkit;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseWheelEvent;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
+import java.io.File;
 import java.net.URL;
 
 /**
  * Hem müşteri hem yönetici ekranlarında tutarlı LUNEN görünümü sağlayan hazır bileşen fabrikası.
  */
 public final class LunenComponents {
+
+    private static boolean globalWheelInstalled = false;
 
     private LunenComponents() {
     }
@@ -57,7 +66,7 @@ public final class LunenComponents {
         return createCardPanel(new BorderLayout(), padding);
     }
 
-    /** Çizimdeki "——— En Yeni Ürünler ———" ortalı bölüm başlığı */
+    /** "——— En Yeni Ürünler ———" ortalı bölüm başlığı */
     public static JPanel createSectionDivider(String title) {
         JPanel panel = new JPanel(new GridBagLayout());
         panel.setOpaque(false);
@@ -239,12 +248,71 @@ public final class LunenComponents {
     }
 
     public static JScrollPane createCleanScrollPane(JComponent view) {
+        installGlobalWheelForwarder();
         JScrollPane sp = new JScrollPane(view);
         sp.setBorder(BorderFactory.createEmptyBorder());
         sp.getViewport().setBackground(LunenTheme.BG_PAGE);
-        sp.getVerticalScrollBar().setUnitIncrement(20);
+        sp.getVerticalScrollBar().setUnitIncrement(24);
         sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         return sp;
+    }
+
+    /**
+     * İmleç bir iç JScrollPane (tablo, metin alanı vb.) üzerindeyken o alan dikeyde
+     * kayamıyorsa (taşma yoksa veya alt/üst sınırına ulaştıysa) tekerlek hareketini
+     * en yakın kaydırılabilir üst JScrollPane'e doğrudan aktarır.
+     */
+    public static void installGlobalWheelForwarder() {
+        if (globalWheelInstalled) {
+            return;
+        }
+        globalWheelInstalled = true;
+
+        Toolkit.getDefaultToolkit().addAWTEventListener(event -> {
+            if (!(event instanceof MouseWheelEvent mwe)) return;
+            if (mwe.isConsumed() || mwe.isShiftDown() || mwe.getWheelRotation() == 0) return;
+            if (!(mwe.getSource() instanceof Component comp)) return;
+
+            JScrollPane deepest = (comp instanceof JScrollPane sp)
+                    ? sp
+                    : (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, comp);
+            if (deepest == null) return;
+
+            int rot = mwe.getWheelRotation();
+
+            if (canScrollVertically(deepest, rot)) {
+                return;
+            }
+
+            if (!deepest.isWheelScrollingEnabled() && deepest.getMouseWheelListeners().length > 0) {
+                return;
+            }
+
+            Container parent = deepest.getParent();
+            while (parent != null) {
+                if (parent instanceof JScrollPane ancestor && canScrollVertically(ancestor, rot)) {
+                    JScrollBar bar = ancestor.getVerticalScrollBar();
+                    int step = Math.max(40, bar.getUnitIncrement(rot) * 2);
+                    int max = Math.max(0, bar.getMaximum() - bar.getVisibleAmount());
+                    int next = Math.max(0, Math.min(max, bar.getValue() + rot * step));
+                    bar.setValue(next);
+                    mwe.consume();
+                    return;
+                }
+                parent = parent.getParent();
+            }
+        }, AWTEvent.MOUSE_WHEEL_EVENT_MASK);
+    }
+
+    private static boolean canScrollVertically(JScrollPane sp, int wheelRotation) {
+        if (sp == null) return false;
+        if (sp.getVerticalScrollBarPolicy() == JScrollPane.VERTICAL_SCROLLBAR_NEVER) return false;
+        JScrollBar bar = sp.getVerticalScrollBar();
+        if (bar == null || !bar.isVisible()) return false;
+        int max = bar.getMaximum() - bar.getVisibleAmount();
+        if (max <= 0) return false;
+        return (wheelRotation < 0 && bar.getValue() > 0)
+                || (wheelRotation > 0 && bar.getValue() < max);
     }
 
     public static JLabel createProductImageBox(String resourcePath, String fallbackTitle, int width, int height) {
@@ -289,18 +357,7 @@ public final class LunenComponents {
         if (raw != null && raw.getWidth() > 0 && raw.getHeight() > 0) {
             int maxW = Math.max(1, width - 12);
             int maxH = Math.max(1, height - 12);
-            double scale = Math.min((double) maxW / raw.getWidth(), (double) maxH / raw.getHeight());
-            int sw = Math.max(1, (int) Math.round(raw.getWidth() * scale));
-            int sh = Math.max(1, (int) Math.round(raw.getHeight() * scale));
-
-            BufferedImage scaled = new BufferedImage(sw, sh, BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g2 = scaled.createGraphics();
-            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.drawImage(raw, 0, 0, sw, sh, null);
-            g2.dispose();
-
+            BufferedImage scaled = LunenImageScaler.scaleContain(raw, maxW, maxH);
             target.setIcon(new ImageIcon(scaled));
             target.setText("");
             return;
@@ -324,11 +381,7 @@ public final class LunenComponents {
     }
 
     /**
-     * Tüm sayfaları pencereli modda %100 akışkan, tam ekranda ise maxWidth (1280px) ortalı tutan
-     * ve dikeyde gereksiz uzamayı engelleyen ana sayfa konteyneri.
-     */
-    /**
-     * Tüm sayfaları pencereli modda %100 akışkan, tam ekranda ise maxWidth (1280px) ortalı tutan
+     * Tüm sayfaları pencereli modda %100 akışkan, tam ekranda ise maxWidth ortalı tutan
      * ve çocuk bileşenleri asla dikeyde ezmeden (preferredSize koruyarak) dizen sayfa konteyneri.
      */
     public static class ResponsivePageContainer extends JPanel implements Scrollable {
@@ -376,7 +429,7 @@ public final class LunenComponents {
                 containerW = getParent().getWidth();
             }
             int contentW = resolveTargetWidth(containerW);
-            int totalH = 20; // Üst boşluk
+            int totalH = 20;
 
             for (int i = 0; i < sections.size(); i++) {
                 JComponent sec = sections.get(i);

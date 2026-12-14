@@ -12,11 +12,13 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
@@ -39,12 +41,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.awt.CardLayout;
 
 /**
  * Tüm müşteri sayfalarında ortak duran responsive LUNEN üst çubuğu:
  * - Navigasyon bağlantıları logo ile arama çubuğu arasında her zaman tam orta noktada kalır.
- * - Dinamik Kategoriler mega-menüsü ve Wraith ilhamlı A-Z filtreli Markalar mega-menüsü içerir.
+ * - Taşma yapmayan dinamik Kategoriler mega-menüsü ve A-Z filtreli Markalar mega-menüsü içerir.
  */
 public class LunenHeader extends JPanel {
 
@@ -90,7 +91,6 @@ public class LunenHeader extends JPanel {
         ));
         setLayout(new ExactCenterHeaderLayout());
 
-        // 1. Sol: Kırpılmış yüksek kaliteli LUNEN marka logosu (Amblem + LUNEN yazısı birleşik)
         Icon logoIcon = LunenIcons.brandLogo(36);
         if (logoIcon != null) {
             brandBtn = new JButton(logoIcon);
@@ -110,7 +110,6 @@ public class LunenHeader extends JPanel {
             if (onHomeClick != null) onHomeClick.run();
         });
 
-        // 2. Orta: Gezinme Menüsü (Anasayfa | Kategoriler | Markalar | Kendi PC'ni Topla | İletişim)
         navPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
         navPanel.setOpaque(false);
 
@@ -143,7 +142,6 @@ public class LunenHeader extends JPanel {
         navPanel.add(pcBuilderBtn);
         navPanel.add(contactBtn);
 
-        // 3. Sağ: Büyüteçli Arama + Sepetim Kapsülü + Profil Silueti
         rightGroup = new JPanel();
         rightGroup.setOpaque(false);
         rightGroup.setLayout(new BoxLayout(rightGroup, BoxLayout.X_AXIS));
@@ -323,17 +321,9 @@ public class LunenHeader extends JPanel {
         this.onReturnToAdminClick = onReturnToAdminClick;
     }
 
-    /**
-     * Logo ile Arama çubuğu arasındaki boşluğun tam orta noktasına navPanel'i hizalayan özel düzen.
-     */
     private class ExactCenterHeaderLayout implements LayoutManager {
-        @Override
-        public void addLayoutComponent(String name, Component comp) {
-        }
-
-        @Override
-        public void removeLayoutComponent(Component comp) {
-        }
+        @Override public void addLayoutComponent(String name, Component comp) { }
+        @Override public void removeLayoutComponent(Component comp) { }
 
         @Override
         public Dimension preferredLayoutSize(Container parent) {
@@ -355,7 +345,6 @@ public class LunenHeader extends JPanel {
             int h = parent.getHeight();
             int innerH = h - in.top - in.bottom;
 
-            // Pencere daraldığında arama kutusunu kibar şekilde uyarla
             int targetSearchW = w < 960 ? 115 : (w < 1140 ? 155 : 210);
             if (searchField.getPreferredSize().width != targetSearchW) {
                 searchField.setPreferredSize(new Dimension(targetSearchW, 36));
@@ -375,13 +364,11 @@ public class LunenHeader extends JPanel {
             int rightY = in.top + (innerH - rightDim.height) / 2;
             rightGroup.setBounds(rightX, rightY, rightDim.width, rightDim.height);
 
-            // Logo bitişi ile Arama başlangıcı arasındaki TAM orta nokta
-           int gapStart = leftX + leftDim.width + 12;
+            int gapStart = leftX + leftDim.width + 12;
             int gapEnd = rightX - 12;
             int availableW = Math.max(0, gapEnd - gapStart);
             int navW = Math.min(navDim.width, availableW);
 
-            // Önce pencerenin tam ortasını hedefle; dar pencerede logo veya arama çubuğuna çarpmadan sınırla
             int idealScreenCenterX = (w - navW) / 2;
             int minNavX = gapStart;
             int maxNavX = gapEnd - navW;
@@ -399,10 +386,10 @@ public class LunenHeader extends JPanel {
         return popup;
     }
 
-    /** Dinamik Kategoriler Mega Menüsü (Wraith çok sütunlu stil) */
+    /** Dinamik Kategoriler Mega Menüsü (Taşma yapmayan çok sütunlu kart düzeni) */
     private void showCategoriesMegaMenu() {
         categoriesPopup.removeAll();
-        int popupW = Math.min(820, Math.max(460, getWidth() - 64));
+        int popupW = Math.min(880, Math.max(480, getWidth() - 64));
 
         JPanel root = new JPanel(new BorderLayout(0, 14));
         root.setBackground(LunenTheme.BG_CARD);
@@ -413,36 +400,49 @@ public class LunenHeader extends JPanel {
         title.setForeground(LunenTheme.TEXT_MUTED);
         root.add(title, BorderLayout.NORTH);
 
+        int estimatedHeight;
         if (currentCategories.isEmpty()) {
             JLabel empty = new JLabel("Henüz kategori eklenmemiş.");
             empty.setFont(LunenTheme.FONT_BODY);
             empty.setForeground(LunenTheme.TEXT_SECONDARY);
             root.add(empty, BorderLayout.CENTER);
+            estimatedHeight = 120;
         } else {
-            int cols = popupW >= 720 ? 4 : 3;
+            int cols = popupW >= 740 ? 4 : 3;
+            int rows = (int) Math.ceil((double) currentCategories.size() / cols);
+
             JPanel grid = new JPanel(new GridLayout(0, cols, 14, 12));
             grid.setOpaque(false);
 
             for (Category cat : currentCategories) {
                 LunenComponents.RoundedPanel itemCard = new LunenComponents.RoundedPanel(
-                        new BorderLayout(0, 4), 10, LunenTheme.BG_PAGE, LunenTheme.BORDER
+                        new BorderLayout(0, 6), 10, LunenTheme.BG_PAGE, LunenTheme.BORDER
                 );
                 itemCard.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
                 itemCard.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                itemCard.setPreferredSize(new Dimension(180, 96));
 
                 JLabel nameLbl = new JLabel(cat.getName());
                 nameLbl.setFont(LunenTheme.FONT_BODY_BOLD);
                 nameLbl.setForeground(LunenTheme.TEXT_PRIMARY);
 
                 String desc = (cat.getDescription() != null && !cat.getDescription().isBlank())
-                        ? cat.getDescription()
+                        ? cat.getDescription().trim()
                         : "Tüm " + cat.getName() + " ürünleri";
-                JLabel descLbl = new JLabel("<html><body style='width:140px'>" + desc + "</body></html>");
-                descLbl.setFont(LunenTheme.FONT_SMALL);
-                descLbl.setForeground(LunenTheme.TEXT_SECONDARY);
+
+                JTextArea descArea = new JTextArea(desc);
+                descArea.setFont(LunenTheme.FONT_SMALL);
+                descArea.setForeground(LunenTheme.TEXT_SECONDARY);
+                descArea.setEditable(false);
+                descArea.setFocusable(false);
+                descArea.setOpaque(false);
+                descArea.setLineWrap(true);
+                descArea.setWrapStyleWord(true);
+                descArea.setBorder(BorderFactory.createEmptyBorder());
+                descArea.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
                 itemCard.add(nameLbl, BorderLayout.NORTH);
-                itemCard.add(descLbl, BorderLayout.CENTER);
+                itemCard.add(descArea, BorderLayout.CENTER);
 
                 MouseAdapter clicker = new MouseAdapter() {
                     @Override
@@ -463,19 +463,27 @@ public class LunenHeader extends JPanel {
                 };
                 itemCard.addMouseListener(clicker);
                 nameLbl.addMouseListener(clicker);
-                descLbl.addMouseListener(clicker);
+                descArea.addMouseListener(clicker);
                 grid.add(itemCard);
             }
-            root.add(grid, BorderLayout.CENTER);
+
+            JScrollPane gridScroll = new JScrollPane(grid);
+            gridScroll.setBorder(BorderFactory.createEmptyBorder());
+            gridScroll.getViewport().setBackground(LunenTheme.BG_CARD);
+            gridScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+            gridScroll.getVerticalScrollBar().setUnitIncrement(22);
+
+            root.add(gridScroll, BorderLayout.CENTER);
+            estimatedHeight = Math.min(460, rows * 108 + 78);
         }
 
-        root.setPreferredSize(new Dimension(popupW, Math.min(380, root.getPreferredSize().height + 16)));
+        root.setPreferredSize(new Dimension(popupW, estimatedHeight));
         categoriesPopup.add(root);
         int x = Math.max(12, (getWidth() - popupW) / 2);
         categoriesPopup.show(this, x, getHeight() + 2);
     }
 
-    /** Wraith İlhamlı Dinamik Markalar Mega Menüsü (Arama + Tümü/#/A-Z + Marka Kartları) */
+    /** Dinamik Markalar Mega Menüsü (Arama + Tümü/#/A-Z + Marka Kartları) */
     private void showBrandsMegaMenu() {
         brandsPopup.removeAll();
         int popupW = Math.min(1060, Math.max(600, getWidth() - 48));
@@ -485,7 +493,6 @@ public class LunenHeader extends JPanel {
         root.setBorder(BorderFactory.createEmptyBorder(18, 22, 18, 22));
         root.setPreferredSize(new Dimension(popupW, 420));
 
-        // Mevcut markalarda hangi baş harflerin bulunduğunu hesapla
         Set<String> availableLetters = new HashSet<>();
         for (String b : currentBrands) {
             if (b != null && !b.isBlank()) {
@@ -496,7 +503,6 @@ public class LunenHeader extends JPanel {
 
         final String[] selectedLetter = {"ALL"};
 
-        // Üst şerit: Marka ara + A-Z harf filtresi
         JPanel topBar = new JPanel(new BorderLayout(14, 8));
         topBar.setOpaque(false);
 
@@ -529,14 +535,12 @@ public class LunenHeader extends JPanel {
                 if (brand == null || brand.isBlank()) continue;
                 String trimmed = brand.trim();
 
-                // Harf filtresi
                 if (!"ALL".equals(selectedLetter[0])) {
                     char first = Character.toUpperCase(trimmed.charAt(0));
                     String key = Character.isDigit(first) ? "#" : String.valueOf(first);
                     if (!selectedLetter[0].equals(key)) continue;
                 }
 
-                // Arama kutusu filtresi
                 if (!query.isEmpty() && !trimmed.toLowerCase(Locale.of("tr", "TR")).contains(query)) {
                     continue;
                 }
@@ -630,7 +634,6 @@ public class LunenHeader extends JPanel {
         tile.setBorder(BorderFactory.createEmptyBorder(10, 8, 8, 8));
         tile.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
-        // Logo varsa images/brand_<slug>.png yükle, yoksa sade tipografik marka amblemi çiz
         String slug = brandName.toLowerCase(Locale.ENGLISH).replaceAll("[^a-z0-9]", "");
         String logoPath = "images/brand_" + slug + ".png";
         JLabel markLbl = new JLabel("", SwingConstants.CENTER);

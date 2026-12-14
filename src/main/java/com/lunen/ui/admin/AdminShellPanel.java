@@ -38,8 +38,7 @@ import java.util.Set;
 /**
  * Tüm yetkili personel rolleri (ADMIN, EDITOR, PRODUCT_MANAGER, ORDER_OPERATOR) için
  * mağaza vitrininden tamamen ayrılmış, tam ekran tek pencere (SPA) yönetim uygulaması kabuğu.
- * Üstte yalnızca {@link LunenAdminHeader} yer alır; mağaza üst çubuğu, tekrar eden alt sekme barı
- * veya mağaza footer'ı bu kabukta bulunmaz.
+ * Sekmeler arası geçişte yarım bırakılan form ve sihirbaz durumlarını korur.
  */
 public class AdminShellPanel extends JPanel {
 
@@ -55,6 +54,7 @@ public class AdminShellPanel extends JPanel {
     private final Map<Permission, JComponent> registeredModules = new EnumMap<>(Permission.class);
     private final Map<Permission, Runnable> moduleRefreshHooks = new EnumMap<>(Permission.class);
     private final Set<String> activeTabKeys = new LinkedHashSet<>();
+    private final Set<String> initializedTabKeys = new LinkedHashSet<>();
 
     private JComponent customOverviewPanel;
     private Runnable overviewRefreshHook;
@@ -72,7 +72,6 @@ public class AdminShellPanel extends JPanel {
         this.bannerManagementPanel = new BannerManagementPanel(bannerDAO);
         registerModulePanel(Permission.MANAGE_BANNERS, bannerManagementPanel, bannerManagementPanel::refreshData);
 
-        // 1. Özel Tam Ekran Yönetim Üst Çubuğu (LunenAdminHeader)
         this.adminHeader = new LunenAdminHeader();
         this.adminHeader.setOnBrandClick(() -> selectTabByKey(TAB_OVERVIEW));
         this.adminHeader.setOnTabSelected(this::selectTabByKey);
@@ -87,7 +86,6 @@ public class AdminShellPanel extends JPanel {
             }
         });
 
-        // 2. Aktif Sekme Çalışma Alanı (Geniş ekranda tam yükseklik doldurur, dar ekranda dikey kayar)
         this.tabCards = new ActiveOnlyCardLayout();
         this.tabHost = new JPanel(tabCards);
         this.tabHost.setOpaque(false);
@@ -99,9 +97,6 @@ public class AdminShellPanel extends JPanel {
         add(workspaceScroll, BorderLayout.CENTER);
     }
 
-    /**
-     * Yönetim modüllerini belirli bir Permission yetkisine bağlar.
-     */
     public void registerModulePanel(Permission permission, JComponent panel, Runnable onTabOpened) {
         if (permission == null || panel == null) return;
         registeredModules.put(permission, panel);
@@ -112,17 +107,11 @@ public class AdminShellPanel extends JPanel {
         }
     }
 
-    /**
-     * Aşama 3'te eklenecek canlı Genel Bakış (Dashboard) panelini bağlamak için kanca.
-     */
     public void registerOverviewPanel(JComponent panel, Runnable onTabOpened) {
         this.customOverviewPanel = panel;
         this.overviewRefreshHook = onTabOpened;
     }
 
-    /**
-     * Aktif personel oturumunun yetkilerine göre üst menü sekmelerini ve içerik kartlarını oluşturur.
-     */
     public void refreshForCurrentUser() {
         SessionManager sm = SessionManager.getInstance();
         User user = sm.getCurrentUser();
@@ -134,6 +123,7 @@ public class AdminShellPanel extends JPanel {
         if (user == null || !user.canAccessAdminPanel()) {
             lastSessionUserId = null;
             currentTabKey = null;
+            initializedTabKeys.clear();
             adminHeader.setTabs(List.of());
             tabHost.add(buildAccessDeniedCard(), "EMPTY");
             tabCards.show(tabHost, "EMPTY");
@@ -142,16 +132,17 @@ public class AdminShellPanel extends JPanel {
         }
 
         boolean isSameSession = (lastSessionUserId != null && lastSessionUserId == user.getId());
+        if (!isSameSession) {
+            initializedTabKeys.clear();
+        }
         lastSessionUserId = user.getId();
 
         List<LunenAdminHeader.NavTabItem> navItems = new ArrayList<>();
         List<LunenAdminHeader.NavTabItem> quickModuleItems = new ArrayList<>();
 
-        // 1. Genel Bakış (Tüm personel rollerine açık)
         navItems.add(new LunenAdminHeader.NavTabItem(TAB_OVERVIEW, "Genel Bakış"));
         activeTabKeys.add(TAB_OVERVIEW);
 
-        // 2. Permission Bazlı Yönetim Sekmeleri
         maybeRegisterAuthorizedTab(
                 user, Permission.MANAGE_BANNERS, "Duyuru & Bannerlar",
                 "Mağaza vitrini kampanya ve duyuru banner yönetimi modülü.",
@@ -174,7 +165,7 @@ public class AdminShellPanel extends JPanel {
         );
         maybeRegisterAuthorizedTab(
                 user, Permission.MANAGE_USERS, "Kullanıcı & Roller",
-                "Aşama 3 entegrasyon noktası: Müşteri ve personel hesaplarını listeleme, yeni personel oluşturma ve rol/yetki atama ekranı bu sekmede yer alacaktır.",
+                "Müşteri ve personel hesaplarını listeleme, yeni personel oluşturma ve rol/yetki atama modülü.",
                 navItems, quickModuleItems
         );
 
@@ -226,17 +217,22 @@ public class AdminShellPanel extends JPanel {
         tabCards.show(tabHost, tabKey);
 
         if (TAB_OVERVIEW.equals(tabKey)) {
+            // Genel Bakış salt okunur canlı özet olduğu için her açılışta güncellenir
             if (overviewRefreshHook != null) {
                 overviewRefreshHook.run();
             }
         } else {
-            try {
-                Permission perm = Permission.valueOf(tabKey);
-                Runnable hook = moduleRefreshHooks.get(perm);
-                if (hook != null) {
-                    hook.run();
+            // Düzenlenebilir yönetim sekmeleri yalnızca oturumda ilk açılışta otomatik yüklenir;
+            // başka sekmeye gidip dönüldüğünde yarım bırakılan form/sihirbaz verileri korunur.
+            if (initializedTabKeys.add(tabKey)) {
+                try {
+                    Permission perm = Permission.valueOf(tabKey);
+                    Runnable hook = moduleRefreshHooks.get(perm);
+                    if (hook != null) {
+                        hook.run();
+                    }
+                } catch (IllegalArgumentException ignored) {
                 }
-            } catch (IllegalArgumentException ignored) {
             }
         }
 
@@ -251,7 +247,6 @@ public class AdminShellPanel extends JPanel {
         stack.setOpaque(false);
         stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
 
-        // Karşılama & Aşama 3 Bilgilendirme Kartı
         JPanel heroCard = LunenComponents.createCardPanel(new BorderLayout(0, 14), 28);
         heroCard.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -280,9 +275,7 @@ public class AdminShellPanel extends JPanel {
 
         JLabel subtitle = new JLabel(
                 "<html><body style='width:680px'>Aktif rolünüz: <b>" + user.getRoleDisplayName()
-                        + "</b>. Canlı satış metrikleri, sipariş özetleri ve kritik stok göstergelerini içeren "
-                        + "Genel Bakış panosu <b>Aşama 3</b> kapsamında bu alanda yer alacaktır. "
-                        + "Yetkili olduğunuz yönetim modüllerine üst menüden veya aşağıdaki hızlı erişim kartlarından geçebilirsiniz.</body></html>"
+                        + "</b>. Yetkili olduğunuz yönetim modüllerine üst menüden veya aşağıdaki hızlı erişim kartlarından geçebilirsiniz.</body></html>"
         );
         subtitle.setFont(LunenTheme.FONT_BODY);
         subtitle.setForeground(LunenTheme.TEXT_SECONDARY);
@@ -295,7 +288,6 @@ public class AdminShellPanel extends JPanel {
         textCol.add(subtitle);
         heroCard.add(textCol, BorderLayout.CENTER);
 
-        // Hızlı Modül Geçiş Kartları
         if (!quickModules.isEmpty()) {
             ResponsiveWrapPanel quickRow = new ResponsiveWrapPanel(FlowLayout.LEFT, 14, 14);
             quickRow.setOpaque(false);
@@ -423,10 +415,6 @@ public class AdminShellPanel extends JPanel {
         bannerManagementPanel.setOnBannersChanged(onBannersChanged);
     }
 
-    /**
-     * Geniş ekranda içeriği maxWidth ortalı ve görünüm yüksekliğini %100 dolduracak şekilde yayan,
-     * küçük pencerelerde ise içerik sıkışmadan dikey kaydırmayı devreye sokan çalışma alanı konteyneri.
-     */
     private static final class ViewportWorkspaceContainer extends JPanel implements Scrollable {
         private final JComponent content;
         private final int maxWidth;
@@ -511,7 +499,6 @@ public class AdminShellPanel extends JPanel {
         }
     }
 
-    /** Yalnızca aktif sekmenin doğal boyutunu hesaplayan CardLayout. */
     private static final class ActiveOnlyCardLayout extends CardLayout {
         @Override
         public Dimension preferredLayoutSize(Container parent) {

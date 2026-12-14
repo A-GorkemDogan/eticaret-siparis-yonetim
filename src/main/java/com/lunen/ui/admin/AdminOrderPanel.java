@@ -32,6 +32,7 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableCellRenderer;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -60,21 +61,17 @@ public class AdminOrderPanel extends JPanel {
     private List<Order> currentOrders = new ArrayList<>();
     private Order selectedOrder;
 
-    // Sol kart başlığı ve filtre bileşenleri
     private final JLabel countTitleLabel;
     private final JTextField customerSearchField;
     private final JComboBox<StatusFilterItem> statusFilterCombo;
     private final JTextField startDateField;
     private final JTextField endDateField;
 
-    // Sol sipariş tablosu
     private final DefaultTableModel orderTableModel;
     private final JTable orderTable;
 
-    // Sağ segmentli alt sekmeler
     private final AdminUiSupport.SegmentedSubTabs rightTabs;
 
-    // Alt Sekme 1: Sipariş Detayı & State Kontrolleri
     private final JLabel detailHeaderLabel;
     private final JPanel statusBadgeSlot;
     private final JLabel customerInfoLabel;
@@ -94,14 +91,13 @@ public class AdminOrderPanel extends JPanel {
     private final JButton cancelOrderButton;
     private final JLabel formStatusLabel;
 
-    // Alt Sekme 2: Durum Geçmişi (Audit Log)
     private final JLabel historyHeaderLabel;
     private final DefaultTableModel historyTableModel;
     private final JTable historyTable;
 
-    // Alt Sekme 3: Kritik Stok Uyarıları (<10)
     private final DefaultTableModel alertTableModel;
     private final JTable alertTable;
+    private final JTextArea selectedAlertDetailArea;
 
     public AdminOrderPanel() {
         this(new OrderDAO(), new NotificationDAO(), OrderSubject.createDefault(), null);
@@ -141,7 +137,6 @@ public class AdminOrderPanel extends JPanel {
         leftHeader.add(countTitleLabel, BorderLayout.WEST);
         leftHeader.add(refreshBtn, BorderLayout.EAST);
 
-        // Akışkan filtre şeridi
         ResponsiveWrapPanel filterBar = new ResponsiveWrapPanel(FlowLayout.LEFT, 8, 6);
         filterBar.setOpaque(true);
         filterBar.setBackground(LunenTheme.BG_SUBTLE);
@@ -270,7 +265,7 @@ public class AdminOrderPanel extends JPanel {
                 BorderFactory.createEmptyBorder(10, 12, 10, 12)
         ));
         infoBox.setAlignmentX(Component.LEFT_ALIGNMENT);
-        infoBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, 118));
+        infoBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, 200));
 
         customerInfoLabel = createInfoLine("Müşteri: -");
         paymentInfoLabel = createInfoLine("Ödeme: -");
@@ -456,20 +451,72 @@ public class AdminOrderPanel extends JPanel {
 
         alertTable = new JTable(alertTableModel);
         LunenComponents.styleTable(alertTable);
-        alertTable.getColumnModel().getColumn(0).setPreferredWidth(128);
-        alertTable.getColumnModel().getColumn(1).setPreferredWidth(124);
+        alertTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        alertTable.getColumnModel().getColumn(0).setPreferredWidth(122);
+        alertTable.getColumnModel().getColumn(0).setMaxWidth(145);
+        alertTable.getColumnModel().getColumn(1).setPreferredWidth(116);
+        alertTable.getColumnModel().getColumn(1).setMaxWidth(135);
         alertTable.getColumnModel().getColumn(1).setCellRenderer(new AlertTypeCellRenderer());
+        alertTable.getColumnModel().getColumn(2).setPreferredWidth(64);
         alertTable.getColumnModel().getColumn(2).setMaxWidth(76);
         alertTable.getColumnModel().getColumn(2).setCellRenderer(AdminUiSupport.centeredCellRenderer());
-        alertTable.getColumnModel().getColumn(3).setPreferredWidth(290);
+        alertTable.getColumnModel().getColumn(3).setPreferredWidth(320);
+        alertTable.getColumnModel().getColumn(3).setCellRenderer(new WrappingMessageCellRenderer());
 
         JScrollPane alertScroll = new JScrollPane(alertTable);
         alertScroll.setColumnHeaderView(alertTable.getTableHeader());
         alertScroll.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER));
         alertScroll.getViewport().setBackground(LunenTheme.BG_CARD);
 
+        JPanel alertDetailBox = new JPanel(new BorderLayout(0, 6));
+        alertDetailBox.setOpaque(true);
+        alertDetailBox.setBackground(LunenTheme.BG_SUBTLE);
+        alertDetailBox.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(LunenTheme.BORDER, 1, true),
+                BorderFactory.createEmptyBorder(10, 12, 10, 12)
+        ));
+
+        JLabel detailLbl = new JLabel("Seçili Bildirim Detayı");
+        detailLbl.setFont(LunenTheme.FONT_SMALL_BOLD);
+        detailLbl.setForeground(LunenTheme.TEXT_SECONDARY);
+
+        selectedAlertDetailArea = new JTextArea(3, 20);
+        selectedAlertDetailArea.setEditable(false);
+        selectedAlertDetailArea.setFont(LunenTheme.FONT_BODY);
+        selectedAlertDetailArea.setForeground(LunenTheme.TEXT_PRIMARY);
+        selectedAlertDetailArea.setOpaque(false);
+        selectedAlertDetailArea.setLineWrap(true);
+        selectedAlertDetailArea.setWrapStyleWord(true);
+        selectedAlertDetailArea.setText("Tam mesajı incelemek için yukarıdaki listeden bir bildirime tıklayın.");
+
+        JScrollPane alertDetailScroll = new JScrollPane(selectedAlertDetailArea);
+        alertDetailScroll.setBorder(BorderFactory.createEmptyBorder());
+        alertDetailScroll.setOpaque(false);
+        alertDetailScroll.getViewport().setOpaque(false);
+        alertDetailScroll.setPreferredSize(new Dimension(200, 74));
+
+        alertDetailBox.add(detailLbl, BorderLayout.NORTH);
+        alertDetailBox.add(alertDetailScroll, BorderLayout.CENTER);
+
+        alertTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                int row = alertTable.getSelectedRow();
+                if (row >= 0 && row < alertTableModel.getRowCount()) {
+                    Object date = alertTableModel.getValueAt(row, 0);
+                    Object type = alertTableModel.getValueAt(row, 1);
+                    Object orderNo = alertTableModel.getValueAt(row, 2);
+                    Object msg = alertTableModel.getValueAt(row, 3);
+                    selectedAlertDetailArea.setText(
+                            "[" + type + " · Sipariş " + orderNo + " · " + date + "]\n" + msg
+                    );
+                    selectedAlertDetailArea.setCaretPosition(0);
+                }
+            }
+        });
+
         alertsTab.add(alertsHeader, BorderLayout.NORTH);
         alertsTab.add(alertScroll, BorderLayout.CENTER);
+        alertsTab.add(alertDetailBox, BorderLayout.SOUTH);
         rightTabs.addSubTab(SUBTAB_ALERTS, "Uyarılar", alertsTab);
 
         formStatusLabel = new JLabel(" ");
@@ -785,6 +832,7 @@ public class AdminOrderPanel extends JPanel {
 
     public void refreshStockAlerts() {
         alertTableModel.setRowCount(0);
+        selectedAlertDetailArea.setText("Tam mesajı incelemek için yukarıdaki listeden bir bildirime tıklayın.");
         if (!hasAlertPermission()) {
             rightTabs.setSubTabTitle(SUBTAB_ALERTS, "Uyarılar");
             return;
@@ -956,6 +1004,39 @@ public class AdminOrderPanel extends JPanel {
                 return new BadgeStyle(text, LunenTheme.DANGER_SOFT, LunenTheme.DANGER);
             }
             return new BadgeStyle(text, LunenTheme.BG_SUBTLE, LunenTheme.TEXT_SECONDARY);
+        }
+    }
+
+    private static final class WrappingMessageCellRenderer extends JTextArea implements TableCellRenderer {
+        WrappingMessageCellRenderer() {
+            setLineWrap(true);
+            setWrapStyleWord(true);
+            setOpaque(true);
+            setFont(LunenTheme.FONT_BODY);
+            setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            String text = value != null ? value.toString() : "";
+            setText(text);
+            setToolTipText("<html><body style='width:320px'>" + text + "</body></html>");
+            if (isSelected) {
+                setBackground(table.getSelectionBackground());
+                setForeground(table.getSelectionForeground());
+            } else {
+                setBackground(LunenTheme.BG_CARD);
+                setForeground(LunenTheme.TEXT_PRIMARY);
+            }
+
+            int colWidth = Math.max(120, table.getColumnModel().getColumn(column).getWidth());
+            setSize(colWidth, Short.MAX_VALUE);
+            int preferredHeight = Math.max(38, getPreferredSize().height + 4);
+            if (table.getRowHeight(row) != preferredHeight) {
+                table.setRowHeight(row, preferredHeight);
+            }
+            return this;
         }
     }
 }
