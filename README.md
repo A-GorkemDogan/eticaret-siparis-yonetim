@@ -90,6 +90,7 @@ com.lunen
 | **State** | `OrderState`, `OrderStateHelper`, `CreatedState`, `ApprovedState`, `PreparingState`, `ShippedState`, `DeliveredState`, `CancelledState` | 6 sipariş durumunun (`Oluşturuldu`, `Onaylandı`, `Hazırlanıyor`, `Kargoya Verildi`, `Teslim Edildi`, `İptal Edildi`) ileri geçiş ve rol bazlı iptal kurallarını durum nesneleri içinde yönetir. |
 | **Builder** *(Ek Desen 1)* | `CustomPCBuilder` (`CustomPCBuild`, `SelectedPart`) | `CPU`, `GPU`, `MOTHERBOARD`, `RAM`, `SSD` ve `CASE_PSU` bileşenlerinden oluşan özel PC paketini adım adım kurar; eksik parça ve stok doğrulaması yapar. |
 | **Facade** *(Ek Desen 2)* | `CheckoutFacade` | Ödeme doğrulama, sepet ve toplama PC bütünlük kontrolü, sipariş kaydı, State geçişi ve Observer bildirimlerini tek bir yalın arayüz arkasında orkestre eder. |
+| **Null Object** *(Ek Desen 3)* | `GuestUser` (`extends User`), `SessionManager` | Giriş yapmamış ziyaretçilerde `null` kontrollerini azaltır; `SessionManager.loginAsGuest()` üzerinden yalnızca `BROWSE_STORE` yetkisiyle güvenli vitrin gezintisi sunar. |
 
 ---
 
