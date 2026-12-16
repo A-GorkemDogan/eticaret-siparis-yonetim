@@ -55,8 +55,8 @@ lunen.db-shm
 *.sqlite
 
 # Teslim belgeleri ve final diyagram PDF'i kesinlikle engellenmez
-!docs/LUNEN_PRJ5_Proje_Raporu.pdf
-!docs/diagrams/LunenUML.drawio.pdf
+!docs/Yazilim_Mimarisi_ve_Tasarimi_Odev_Raporu.pdf
+!docs/LUNENUML.drawio.pdf
 
 # Yerel AI kuralları ve dokümanları (GitHub'a gönderilmez)
 .agent/
