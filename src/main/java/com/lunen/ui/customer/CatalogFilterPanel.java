@@ -450,7 +450,7 @@ public class CatalogFilterPanel extends JPanel {
     // =========================================================================
 
     private void reloadCatalogSnapshot() {
-        allCategories = new ArrayList<>(categoryDAO.getAllCategories());
+        allCategories = new ArrayList<>(categoryDAO.getActiveCategories());
         allCategories.sort(Comparator.comparingInt(Category::getId));
         categoryNameById.clear();
         for (Category c : allCategories) {

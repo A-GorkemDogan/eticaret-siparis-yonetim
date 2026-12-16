@@ -22,7 +22,7 @@ Uygulama, son kullanıcıların (müşteri ve misafir ziyaretçi) ürünleri kat
   * **Duyuru & Bannerlar:** Hero slider kampanya yönetimi, görselli ürün/kategori hedef seçici ve sıra düzenleme.
   * **Ürün & Stok:** Tek tip ve çoklu varyantlı ürün sihirbazı, varyant başına çoklu görsel eşleştirme, toplu stok/fiyat güncelleme ve kritik stok (`<10`) takibi.
   * **Siparişler:** Müşteri, tarih aralığı ve duruma göre filtreleme, State deseniyle durum ilerletme/iptal, denetim izi (audit log) ve canlı stok/adres değişikliği uyarıları.
-  * **Kategoriler & Kullanıcı Yönetimi:** Kategori CRUD işlemleri, yeni personel hesabı oluşturma ve rol/yetki atama.
+  * **Kategoriler & Kullanıcı Yönetimi:** Kategori ekleme/güncelleme ve pasife alma/aktif etme yönetimi, yeni personel hesabı oluşturma ve rol/yetki atama.
 
 ---
 
@@ -43,7 +43,7 @@ Sistemde tüm yetkiler `Permission` enum yapısı ve `User` soyut sınıfının 
 
 ## 3. Kullanılan Teknolojiler ve Mimari Yapı
 
-* **Programlama Dili:** Java 17+
+* **Programlama Dili:** Java 25
 * **Kullanıcı Arayüzü (GUI):** Java Swing & FlatLaf modern tema altyapısı
 * **Veritabanı ve Kalıcılık:** SQLite (`sqlite-jdbc`), `PRAGMA foreign_keys = ON`, otomatik şema (`schema.sql`) ve başlangıç verisi (`seed.sql`) kurulumu
 * **Derleme ve Bağımlılık Yönetimi:** Apache Maven (`pom.xml`)
@@ -96,9 +96,7 @@ com.lunen
 
 ## 5. UML Diyagramları
 
-Projenin Use-Case, ER (Veritabanı İlişki), Class (soyut sınıflar ve desen ilişkileri dahil) ve Sequence diyagramları depoda yer almaktadır:
-
-* [UML ve ER Diyagramları Dokümanı](docs/diagrams/LUNEN_UML_ve_ER_Diyagramlari.md)
+Projenin Use-Case, ER (Veritabanı İlişki), Class (soyut sınıflar ve desen ilişkileri dahil) ve Sequence diyagramları `docs/diagrams/LunenUML.drawio.pdf` teslim dosyasında yer almaktadır.
 
 ---
 
@@ -106,7 +104,7 @@ Projenin Use-Case, ER (Veritabanı İlişki), Class (soyut sınıflar ve desen i
 
 ### Gereksinimler
 
-* **Java Development Kit (JDK):** 17 veya üzeri
+* **Java Development Kit (JDK):** 25
 * **Apache Maven:** 3.8 veya üzeri
 
 ### Çalıştırma Adımları

@@ -13,7 +13,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 /**
- * Uygulama açılışında 12 tabloluk şemayı oluşturur, ilk kurulumda örnek LUNEN ürünlerini
+ * Uygulama açılışında 20 tabloluk şemayı oluşturur, ilk kurulumda örnek LUNEN ürünlerini
  * ve PBKDF2 ile hashlenmiş varsayılan Admin / Müşteri hesaplarını yükler.
  */
 public class DatabaseInitializer {
@@ -111,6 +111,15 @@ public class DatabaseInitializer {
             }
             if (!hasColumn(conn, "product_options", "is_primary")) {
                 stmt.execute("ALTER TABLE product_options ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1))");
+            }
+            if (!hasColumn(conn, "categories", "is_active")) {
+                stmt.execute("ALTER TABLE categories ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))");
+            }
+            if (!hasColumn(conn, "product_reviews", "is_active")) {
+                stmt.execute("ALTER TABLE product_reviews ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))");
+            }
+            if (!hasColumn(conn, "user_addresses", "is_active")) {
+                stmt.execute("ALTER TABLE user_addresses ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))");
             }
 
             stmt.execute(

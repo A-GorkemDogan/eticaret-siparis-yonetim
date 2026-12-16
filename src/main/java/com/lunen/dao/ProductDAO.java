@@ -44,6 +44,7 @@ public class ProductDAO {
                     + "LEFT JOIN ( "
                     + "    SELECT product_id, AVG(rating) AS avg_rating, COUNT(id) AS review_count "
                     + "    FROM product_reviews "
+                    + "    WHERE is_active = 1 "
                     + "    GROUP BY product_id "
                     + ") r_stats ON r_stats.product_id = p.id ";
 
@@ -267,72 +268,8 @@ public class ProductDAO {
         if (productId <= 0) {
             return false;
         }
-
-        Connection conn = DatabaseConnection.getInstance().getConnection();
-
-        String orderCheckSql = "SELECT COUNT(*) "
-                + "FROM order_items oi "
-                + "JOIN product_variants pv ON pv.id = oi.variant_id "
-                + "WHERE pv.product_id = ?";
-
-        boolean hasOrders = false;
-        try (PreparedStatement ps = conn.prepareStatement(orderCheckSql)) {
-            ps.setInt(1, productId);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next() && rs.getInt(1) > 0) {
-                    hasOrders = true;
-                }
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException("Ürüne ait sipariş kayıtları kontrol edilirken hata oluştu.", e);
-        }
-
-        boolean previousAutoCommit = true;
-        try {
-            previousAutoCommit = conn.getAutoCommit();
-            conn.setAutoCommit(false);
-
-            if (hasOrders) {
-                try (PreparedStatement psProd = conn.prepareStatement(
-                        "UPDATE products SET is_active = 0 WHERE id = ?");
-                     PreparedStatement psVar = conn.prepareStatement(
-                             "UPDATE product_variants SET is_active = 0 WHERE product_id = ?")) {
-                    psProd.setInt(1, productId);
-                    psProd.executeUpdate();
-
-                    psVar.setInt(1, productId);
-                    psVar.executeUpdate();
-                }
-                conn.commit();
-                return false;
-            } else {
-                try (PreparedStatement psCart = conn.prepareStatement(
-                        "DELETE FROM cart_items WHERE variant_id IN (SELECT id FROM product_variants WHERE product_id = ?)");
-                     PreparedStatement psVar = conn.prepareStatement(
-                             "DELETE FROM product_variants WHERE product_id = ?");
-                     PreparedStatement psProd = conn.prepareStatement(
-                             "DELETE FROM products WHERE id = ?")) {
-
-                    psCart.setInt(1, productId);
-                    psCart.executeUpdate();
-
-                    psVar.setInt(1, productId);
-                    psVar.executeUpdate();
-
-                    psProd.setInt(1, productId);
-                    int affected = psProd.executeUpdate();
-
-                    conn.commit();
-                    return affected > 0;
-                }
-            }
-
-        } catch (SQLException e) {
-            rollbackQuietly(conn);
-            throw new RuntimeException("Ürün silinirken/pasife alınırken bir veritabanı hatası oluştu.", e);
-        } finally {
-            restoreAutoCommit(conn, previousAutoCommit);
-        }
+        setProductActive(productId, false);
+        return false;
     }
 
     public void setProductActive(int productId, boolean active) {
@@ -341,20 +278,63 @@ public class ProductDAO {
             throw new IllegalArgumentException("Geçerli bir ürün seçilmelidir.");
         }
 
-        String sql = "UPDATE products SET is_active = ? WHERE id = ?";
         Connection conn = DatabaseConnection.getInstance().getConnection();
+        boolean previousAutoCommit = true;
 
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, active ? 1 : 0);
-            ps.setInt(2, productId);
+        try {
+            previousAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
 
-            int affected = ps.executeUpdate();
-            if (affected == 0) {
-                throw new IllegalArgumentException("Durumu güncellenecek ürün bulunamadı.");
+            try (PreparedStatement ps = conn.prepareStatement("UPDATE products SET is_active = ? WHERE id = ?")) {
+                ps.setInt(1, active ? 1 : 0);
+                ps.setInt(2, productId);
+                int affected = ps.executeUpdate();
+                if (affected == 0) {
+                    throw new IllegalArgumentException("Durumu güncellenecek ürün bulunamadı.");
+                }
             }
 
+            if (!active) {
+                try (PreparedStatement psCart = conn.prepareStatement(
+                        "DELETE FROM cart_items WHERE variant_id IN (SELECT id FROM product_variants WHERE product_id = ?)");
+                     PreparedStatement psVar = conn.prepareStatement(
+                             "UPDATE product_variants SET is_active = 0 WHERE product_id = ?")) {
+                    psCart.setInt(1, productId);
+                    psCart.executeUpdate();
+
+                    psVar.setInt(1, productId);
+                    psVar.executeUpdate();
+                }
+            } else {
+                int activeVarCount = 0;
+                try (PreparedStatement cntPs = conn.prepareStatement(
+                        "SELECT COUNT(*) FROM product_variants WHERE product_id = ? AND is_active = 1")) {
+                    cntPs.setInt(1, productId);
+                    try (ResultSet rs = cntPs.executeQuery()) {
+                        if (rs.next()) {
+                            activeVarCount = rs.getInt(1);
+                        }
+                    }
+                }
+                if (activeVarCount == 0) {
+                    try (PreparedStatement actVarPs = conn.prepareStatement(
+                            "UPDATE product_variants SET is_active = 1 WHERE product_id = ?")) {
+                        actVarPs.setInt(1, productId);
+                        actVarPs.executeUpdate();
+                    }
+                }
+            }
+
+            conn.commit();
+
+        } catch (RuntimeException e) {
+            rollbackQuietly(conn);
+            throw e;
         } catch (SQLException e) {
+            rollbackQuietly(conn);
             throw new RuntimeException("Ürün aktiflik durumu güncellenirken bir veritabanı hatası oluştu.", e);
+        } finally {
+            restoreAutoCommit(conn, previousAutoCommit);
         }
     }
 
@@ -1536,29 +1516,17 @@ public class ProductDAO {
             }
         }
 
-        // Kaldırılan mevcut varyantlar: Siparişi varsa pasife al, siparişi yoksa tamamen sil
-        try (PreparedStatement checkOrderPs = conn.prepareStatement(
-                "SELECT COUNT(*) FROM order_items WHERE variant_id = ?");
-             PreparedStatement clearCartPs = conn.prepareStatement(
+        // Kaldırılan mevcut varyantlar: Veritabanından fiziksel silinmez, sepetten çıkarılıp pasife alınır
+        try (PreparedStatement clearCartPs = conn.prepareStatement(
                      "DELETE FROM cart_items WHERE variant_id = ?");
              PreparedStatement clearLinksPs = conn.prepareStatement(
                      "DELETE FROM variant_option_values WHERE variant_id = ?");
              PreparedStatement deactivateVarPs = conn.prepareStatement(
-                     "UPDATE product_variants SET is_active = 0 WHERE id = ?");
-             PreparedStatement deleteVarPs = conn.prepareStatement(
-                     "DELETE FROM product_variants WHERE id = ?")) {
+                     "UPDATE product_variants SET is_active = 0 WHERE id = ?")) {
 
             for (Integer oldVarId : existingVariants.keySet()) {
                 if (claimedVariantIds.contains(oldVarId)) {
                     continue;
-                }
-
-                boolean usedInOrders = false;
-                checkOrderPs.setInt(1, oldVarId);
-                try (ResultSet rs = checkOrderPs.executeQuery()) {
-                    if (rs.next() && rs.getInt(1) > 0) {
-                        usedInOrders = true;
-                    }
                 }
 
                 clearCartPs.setInt(1, oldVarId);
@@ -1567,13 +1535,8 @@ public class ProductDAO {
                 clearLinksPs.setInt(1, oldVarId);
                 clearLinksPs.executeUpdate();
 
-                if (usedInOrders) {
-                    deactivateVarPs.setInt(1, oldVarId);
-                    deactivateVarPs.executeUpdate();
-                } else {
-                    deleteVarPs.setInt(1, oldVarId);
-                    deleteVarPs.executeUpdate();
-                }
+                deactivateVarPs.setInt(1, oldVarId);
+                deactivateVarPs.executeUpdate();
             }
         }
     }

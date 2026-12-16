@@ -41,15 +41,22 @@ out/
 .factorypath
 bin/
 
-# Java ve Sistem dosyaları
-*.class
-*.log
+# Sistem dosyaları
 .DS_Store
 Thumbs.db
 
 # Yerel SQLite veritabanı (binary çakışmayı önlemek için)
+lunen.db
+lunen.db-wal
+lunen.db-shm
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
+
+# Teslim belgeleri ve final diyagram PDF'i kesinlikle engellenmez
+!docs/LUNEN_PRJ5_Proje_Raporu.pdf
+!docs/diagrams/LunenUML.drawio.pdf
 
 # Yerel AI kuralları ve dokümanları (GitHub'a gönderilmez)
 .agent/

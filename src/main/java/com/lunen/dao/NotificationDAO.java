@@ -55,6 +55,14 @@ public class NotificationDAO {
     }
 
     public List<Notification> getNotificationsByUserId(int userId) {
+        SessionManager session = SessionManager.getInstance();
+        session.requireLoggedIn();
+
+        if (!session.hasPermission(Permission.MANAGE_ORDERS)
+                && session.getCurrentUser().getId() != userId) {
+            throw new SecurityException("Yalnızca kendi bildirim kayıtlarınızı görüntüleyebilirsiniz.");
+        }
+
         if (userId <= 0) {
             return new ArrayList<>();
         }

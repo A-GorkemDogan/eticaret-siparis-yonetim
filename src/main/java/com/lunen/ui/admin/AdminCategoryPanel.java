@@ -11,8 +11,8 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
@@ -34,7 +34,7 @@ import java.util.Locale;
 
 /**
  * Yönetici Kategori Yönetim Ekranı (Tek Pencere Kart Düzeni):
- * Kategori ekleme, listeleme, arama, güncelleme, sürükle-bırak görsel yükleme ve veri bütünlüğü korumalı silme işlemlerini yönetir.
+ * Kategori ekleme, listeleme, arama, güncelleme, sürükle-bırak görsel yükleme ve pasife alma / aktif etme işlemlerini yönetir.
  */
 public class AdminCategoryPanel extends JPanel {
 
@@ -49,12 +49,13 @@ public class AdminCategoryPanel extends JPanel {
     private final JTextField searchField;
     private final DefaultTableModel tableModel;
     private final JTable categoryTable;
-    private final JButton deleteButton;
+    private final JButton toggleActiveButton;
 
     private final JLabel formTitleLabel;
     private final LunenImageDropZone imageDropZone;
     private JTextField nameField;
     private final JTextArea descriptionArea;
+    private final JCheckBox activeCheckBox;
     private final JLabel formStatusLabel;
     private final JButton saveButton;
     private final JButton clearButton;
@@ -117,7 +118,7 @@ public class AdminCategoryPanel extends JPanel {
         listTopBlock.add(listHeader, BorderLayout.NORTH);
         listTopBlock.add(searchField, BorderLayout.SOUTH);
 
-        tableModel = new DefaultTableModel(new Object[]{"ID", "Kategori Adı", "Açıklama", "Görsel Yolu"}, 0) {
+        tableModel = new DefaultTableModel(new Object[]{"ID", "Kategori Adı", "Açıklama", "Görsel Yolu", "Durum"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
                 return false;
@@ -128,12 +129,14 @@ public class AdminCategoryPanel extends JPanel {
         LunenComponents.styleTable(categoryTable);
         categoryTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         categoryTable.setAutoCreateRowSorter(true);
-        categoryTable.getColumnModel().getColumn(0).setMaxWidth(60);
-        categoryTable.getColumnModel().getColumn(0).setPreferredWidth(50);
+        categoryTable.getColumnModel().getColumn(0).setMaxWidth(58);
+        categoryTable.getColumnModel().getColumn(0).setPreferredWidth(48);
         categoryTable.getColumnModel().getColumn(0).setCellRenderer(AdminUiSupport.centeredCellRenderer());
-        categoryTable.getColumnModel().getColumn(1).setPreferredWidth(175);
-        categoryTable.getColumnModel().getColumn(2).setPreferredWidth(250);
-        categoryTable.getColumnModel().getColumn(3).setPreferredWidth(155);
+        categoryTable.getColumnModel().getColumn(1).setPreferredWidth(165);
+        categoryTable.getColumnModel().getColumn(2).setPreferredWidth(215);
+        categoryTable.getColumnModel().getColumn(3).setPreferredWidth(135);
+        categoryTable.getColumnModel().getColumn(4).setPreferredWidth(85);
+        categoryTable.getColumnModel().getColumn(4).setCellRenderer(new ActiveStatusRenderer());
 
         categoryTable.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
@@ -150,17 +153,17 @@ public class AdminCategoryPanel extends JPanel {
         JPanel listFooter = new JPanel(new BorderLayout(10, 0));
         listFooter.setOpaque(false);
 
-        JLabel selectionHint = new JLabel("Düzenlemek için tablodan bir kategori seçin.");
+        JLabel selectionHint = new JLabel("Düzenlemek veya yayın durumunu değiştirmek için tablodan bir kategori seçin.");
         selectionHint.setFont(LunenTheme.FONT_SMALL);
         selectionHint.setForeground(LunenTheme.TEXT_MUTED);
 
         JPanel rowActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         rowActions.setOpaque(false);
 
-        deleteButton = LunenComponents.createDangerButton("Seçili Kategoriyi Sil");
-        deleteButton.setEnabled(false);
-        deleteButton.addActionListener(e -> handleDelete());
-        rowActions.add(deleteButton);
+        toggleActiveButton = LunenComponents.createSecondaryButton("Pasife Al / Aktif Et");
+        toggleActiveButton.setEnabled(false);
+        toggleActiveButton.addActionListener(e -> handleToggleActive());
+        rowActions.add(toggleActiveButton);
 
         listFooter.add(selectionHint, BorderLayout.WEST);
         listFooter.add(rowActions, BorderLayout.EAST);
@@ -201,8 +204,14 @@ public class AdminCategoryPanel extends JPanel {
         descScroll.setPreferredSize(new Dimension(260, 96));
         descScroll.setAlignmentX(Component.LEFT_ALIGNMENT);
 
+        activeCheckBox = new JCheckBox("Kategoriyi mağaza vitrininde göster (Aktif)", true);
+        activeCheckBox.setOpaque(false);
+        activeCheckBox.setFont(LunenTheme.FONT_BODY_BOLD);
+        activeCheckBox.setForeground(LunenTheme.TEXT_PRIMARY);
+        activeCheckBox.setAlignmentX(Component.LEFT_ALIGNMENT);
+
         JLabel infoNote = new JLabel(
-                "<html><body style='width:280px'>Not: Altında en az bir ürün bulunan kategoriler veri bütünlüğü gereği silinemez.</body></html>",
+                "<html><body style='width:280px'>Not: Pasife alınan kategoriler veri kaybı olmadan mağaza vitrininden gizlenir ve istendiğinde tekrar aktif edilebilir.</body></html>",
                 SwingConstants.LEFT
         );
         infoNote.setFont(LunenTheme.FONT_SMALL);
@@ -243,6 +252,8 @@ public class AdminCategoryPanel extends JPanel {
         formContent.add(Box.createVerticalStrut(4));
         formContent.add(descScroll);
         formContent.add(Box.createVerticalStrut(10));
+        formContent.add(activeCheckBox);
+        formContent.add(Box.createVerticalStrut(8));
         formContent.add(infoNote);
         formContent.add(Box.createVerticalStrut(10));
         formContent.add(formStatusLabel);
@@ -264,7 +275,7 @@ public class AdminCategoryPanel extends JPanel {
     public void refreshData() {
         applyRoleRestrictions();
         try {
-            allCategories = categoryDAO.getAllCategories();
+            allCategories = categoryDAO.getAllCategories(false);
             applyFilter();
             resetForm();
         } catch (RuntimeException ex) {
@@ -288,7 +299,13 @@ public class AdminCategoryPanel extends JPanel {
 
             if (matches) {
                 displayedCategories.add(cat);
-                tableModel.addRow(new Object[]{cat.getId(), name, desc, img});
+                tableModel.addRow(new Object[]{
+                        cat.getId(),
+                        name,
+                        desc,
+                        img,
+                        cat.isActive() ? "Aktif" : "Pasif"
+                });
             }
         }
 
@@ -302,12 +319,14 @@ public class AdminCategoryPanel extends JPanel {
     private void onTableSelectionChanged() {
         int viewRow = categoryTable.getSelectedRow();
         if (viewRow < 0) {
-            deleteButton.setEnabled(false);
+            toggleActiveButton.setEnabled(false);
+            toggleActiveButton.setText("Pasife Al / Aktif Et");
             return;
         }
         int modelRow = categoryTable.convertRowIndexToModel(viewRow);
         if (modelRow < 0 || modelRow >= displayedCategories.size()) {
-            deleteButton.setEnabled(false);
+            toggleActiveButton.setEnabled(false);
+            toggleActiveButton.setText("Pasife Al / Aktif Et");
             return;
         }
 
@@ -316,8 +335,10 @@ public class AdminCategoryPanel extends JPanel {
         nameField.setText(selectedCategory.getName() != null ? selectedCategory.getName() : "");
         imageDropZone.setImagePath(selectedCategory.getImagePath());
         descriptionArea.setText(selectedCategory.getDescription() != null ? selectedCategory.getDescription() : "");
+        activeCheckBox.setSelected(selectedCategory.isActive());
         saveButton.setText("Değişiklikleri Kaydet");
-        deleteButton.setEnabled(hasManagePermission());
+        toggleActiveButton.setText(selectedCategory.isActive() ? "Pasife Al" : "Aktif Et");
+        toggleActiveButton.setEnabled(hasManagePermission());
         showFormStatus(" ", false);
     }
 
@@ -330,6 +351,7 @@ public class AdminCategoryPanel extends JPanel {
         String name = nameField.getText().trim();
         String description = descriptionArea.getText().trim();
         String imagePath = imageDropZone.getImagePath();
+        boolean active = activeCheckBox.isSelected();
 
         if (name.isEmpty()) {
             showFormStatus("Kategori adı boş bırakılamaz.", true);
@@ -340,13 +362,14 @@ public class AdminCategoryPanel extends JPanel {
         try {
             String feedback;
             if (selectedCategory == null) {
-                Category newCategory = new Category(0, name, description, imagePath);
+                Category newCategory = new Category(0, name, description, imagePath, active);
                 categoryDAO.addCategory(newCategory);
                 feedback = "'" + name + "' kategorisi eklendi ve vitrine yansıtıldı.";
             } else {
                 selectedCategory.setName(name);
                 selectedCategory.setDescription(description);
                 selectedCategory.setImagePath(imagePath);
+                selectedCategory.setActive(active);
                 categoryDAO.updateCategory(selectedCategory);
                 feedback = "'" + name + "' kategorisi güncellendi ve vitrine yansıtıldı.";
             }
@@ -361,42 +384,46 @@ public class AdminCategoryPanel extends JPanel {
         }
     }
 
-    private void handleDelete() {
+    private void handleToggleActive() {
         if (!hasManagePermission()) {
-            showFormStatus("Kategori silme yetkiniz bulunmuyor.", true);
+            showFormStatus("Kategori durumunu değiştirme yetkiniz bulunmuyor.", true);
             return;
         }
         if (selectedCategory == null) {
-            showFormStatus("Silmek için tablodan bir kategori seçin.", true);
+            showFormStatus("Durum değiştirmek için tablodan bir kategori seçin.", true);
             return;
         }
 
-        int confirm = JOptionPane.showConfirmDialog(
-                this,
-                "\"" + selectedCategory.getName() + "\" kategorisini silmek istediğinize emin misiniz?",
-                "Kategori Sil",
-                JOptionPane.YES_NO_OPTION,
-                JOptionPane.WARNING_MESSAGE
-        );
-        if (confirm != JOptionPane.YES_OPTION) {
-            return;
-        }
+        int keepId = selectedCategory.getId();
+        boolean nextState = !selectedCategory.isActive();
 
         try {
-            boolean deleted = categoryDAO.deleteCategory(selectedCategory.getId());
-            if (!deleted) {
-                showFormStatus("Bu kategoriye bağlı ürünler bulunduğu için silinemez.", true);
-                return;
-            }
-
-            refreshData();
-            showFormStatus("Kategori silindi ve mağaza vitrini güncellendi.", false);
+            categoryDAO.setCategoryActive(keepId, nextState);
+            allCategories = categoryDAO.getAllCategories(false);
+            applyFilter();
+            reselectCategoryById(keepId);
+            showFormStatus(nextState
+                    ? "Kategori tekrar aktif edildi ve mağaza vitrinine yansıtıldı."
+                    : "Kategori pasife alındı ve mağaza vitrininden gizlendi.", false);
             notifyExternalListeners();
         } catch (SecurityException ex) {
             showFormStatus(ex.getMessage(), true);
         } catch (RuntimeException ex) {
-            showFormStatus("Kategori silinemedi: " + ex.getMessage(), true);
+            showFormStatus("Kategori durumu güncellenemedi: " + ex.getMessage(), true);
         }
+    }
+
+    private void reselectCategoryById(int categoryId) {
+        for (int i = 0; i < displayedCategories.size(); i++) {
+            if (displayedCategories.get(i).getId() == categoryId) {
+                int viewRow = categoryTable.convertRowIndexToView(i);
+                if (viewRow >= 0) {
+                    categoryTable.setRowSelectionInterval(viewRow, viewRow);
+                    return;
+                }
+            }
+        }
+        resetForm();
     }
 
     private void resetForm() {
@@ -406,8 +433,10 @@ public class AdminCategoryPanel extends JPanel {
         nameField.setText("");
         imageDropZone.clear();
         descriptionArea.setText("");
+        activeCheckBox.setSelected(true);
         saveButton.setText("Kategori Kaydet");
-        deleteButton.setEnabled(false);
+        toggleActiveButton.setText("Pasife Al / Aktif Et");
+        toggleActiveButton.setEnabled(false);
         showFormStatus(" ", false);
     }
 
@@ -416,9 +445,10 @@ public class AdminCategoryPanel extends JPanel {
         nameField.setEditable(canManage);
         imageDropZone.setEnabled(canManage);
         descriptionArea.setEditable(canManage);
+        activeCheckBox.setEnabled(canManage);
         saveButton.setEnabled(canManage);
         if (!canManage) {
-            deleteButton.setEnabled(false);
+            toggleActiveButton.setEnabled(false);
         }
     }
 
@@ -447,5 +477,16 @@ public class AdminCategoryPanel extends JPanel {
         lbl.setForeground(LunenTheme.TEXT_PRIMARY);
         lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
         return lbl;
+    }
+
+    private static final class ActiveStatusRenderer extends AdminUiSupport.PillBadgeCellRenderer {
+        @Override
+        protected BadgeStyle resolveStyle(Object value) {
+            String text = value != null ? value.toString() : "";
+            if ("Aktif".equals(text)) {
+                return new BadgeStyle("Aktif", LunenTheme.SUCCESS_SOFT, LunenTheme.SUCCESS);
+            }
+            return new BadgeStyle("Pasif", LunenTheme.BG_SUBTLE, LunenTheme.TEXT_MUTED);
+        }
     }
 }

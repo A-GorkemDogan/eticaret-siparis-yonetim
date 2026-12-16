@@ -27,7 +27,7 @@ public class AddressDAO {
         List<UserAddress> list = new ArrayList<>();
         String sql = "SELECT id, user_id, title, first_name, last_name, email, phone, "
                    + "city, district, neighborhood, full_address, is_default "
-                   + "FROM user_addresses WHERE user_id = ? "
+                   + "FROM user_addresses WHERE user_id = ? AND is_active = 1 "
                    + "ORDER BY is_default DESC, id DESC";
         try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
             ps.setInt(1, userId);
@@ -63,8 +63,8 @@ public class AddressDAO {
             }
 
             String sql = "INSERT INTO user_addresses "
-                       + "(user_id, title, first_name, last_name, email, phone, city, district, neighborhood, full_address, is_default) "
-                       + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                       + "(user_id, title, first_name, last_name, email, phone, city, district, neighborhood, full_address, is_default, is_active) "
+                       + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)";
             int generatedId = 0;
             try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
                 bindFields(ps, address);
@@ -103,7 +103,7 @@ public class AddressDAO {
 
             String sql = "UPDATE user_addresses SET title = ?, first_name = ?, last_name = ?, email = ?, phone = ?, "
                        + "city = ?, district = ?, neighborhood = ?, full_address = ?, is_default = ? "
-                       + "WHERE id = ? AND user_id = ?";
+                       + "WHERE id = ? AND user_id = ? AND is_active = 1";
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setString(1, address.getTitle().trim());
                 ps.setString(2, address.getFirstName().trim());
@@ -135,7 +135,7 @@ public class AddressDAO {
         try {
             conn.setAutoCommit(false);
             clearDefaultFlags(conn, userId);
-            String sql = "UPDATE user_addresses SET is_default = 1 WHERE id = ? AND user_id = ?";
+            String sql = "UPDATE user_addresses SET is_default = 1 WHERE id = ? AND user_id = ? AND is_active = 1";
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setInt(1, addressId);
                 ps.setInt(2, userId);
@@ -152,7 +152,7 @@ public class AddressDAO {
 
     public void deleteAddress(int userId, int addressId) {
         ensureSelfAccess(userId);
-        String sql = "DELETE FROM user_addresses WHERE id = ? AND user_id = ?";
+        String sql = "UPDATE user_addresses SET is_active = 0, is_default = 0 WHERE id = ? AND user_id = ?";
         try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
             ps.setInt(1, addressId);
             ps.setInt(2, userId);
@@ -161,7 +161,7 @@ public class AddressDAO {
             throw new RuntimeException("Adres silinirken hata oluştu.", e);
         }
 
-        // Silinen adres varsayılan idiyse kalan ilk adresi varsayılan yap
+        // Silinen adres varsayılan idiyse kalan aktif adreslerden ilkini varsayılan yap
         List<UserAddress> remaining = getAddressesByUserId(userId);
         if (!remaining.isEmpty() && remaining.stream().noneMatch(UserAddress::isDefaultAddress)) {
             setDefaultAddress(userId, remaining.get(0).getId());
@@ -169,7 +169,7 @@ public class AddressDAO {
     }
 
     private void clearDefaultFlags(Connection conn, int userId) throws SQLException {
-        String sql = "UPDATE user_addresses SET is_default = 0 WHERE user_id = ?";
+        String sql = "UPDATE user_addresses SET is_default = 0 WHERE user_id = ? AND is_active = 1";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, userId);
             ps.executeUpdate();

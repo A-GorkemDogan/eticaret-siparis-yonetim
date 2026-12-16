@@ -151,7 +151,7 @@ public class AdminDashboardPanel extends JPanel {
             @Override public void changedUpdate(DocumentEvent e) { loadReviews(); }
         });
 
-        deleteReviewBtn = LunenComponents.createDangerButton("Seçili Yorumu Sil");
+        deleteReviewBtn = LunenComponents.createDangerButton("Seçili Yorumu Pasife Al");
         deleteReviewBtn.setEnabled(false);
         deleteReviewBtn.addActionListener(e -> handleDeleteReview());
 
@@ -508,8 +508,8 @@ public class AdminDashboardPanel extends JPanel {
         ReviewDAO.ModerationReview selected = currentReviews.get(row);
         int confirm = JOptionPane.showConfirmDialog(
                 this,
-                "\"" + selected.reviewerName() + "\" kullanıcısının yorumunu kalıcı olarak silmek istiyor musunuz?",
-                "Yorumu Sil",
+                "\"" + selected.reviewerName() + "\" kullanıcısının yorumunu pasife alarak vitrinden gizlemek istiyor musunuz?",
+                "Yorumu Pasife Al",
                 JOptionPane.YES_NO_OPTION,
                 JOptionPane.WARNING_MESSAGE
         );
@@ -519,10 +519,10 @@ public class AdminDashboardPanel extends JPanel {
             reviewDAO.deleteReview(selected.id());
             loadReviews();
             reviewStatusLabel.setForeground(LunenTheme.SUCCESS);
-            reviewStatusLabel.setText("Seçili yorum moderasyon kapsamında silindi.");
+            reviewStatusLabel.setText("Seçili yorum moderasyon kapsamında pasife alındı.");
         } catch (RuntimeException ex) {
             reviewStatusLabel.setForeground(LunenTheme.DANGER);
-            reviewStatusLabel.setText("Yorum silinemedi: " + ex.getMessage());
+            reviewStatusLabel.setText("Yorum pasife alınamadı: " + ex.getMessage());
         }
     }
 }

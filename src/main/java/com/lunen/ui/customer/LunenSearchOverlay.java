@@ -32,7 +32,6 @@ import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
-import java.awt.Component;
 import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
@@ -499,7 +498,7 @@ public class LunenSearchOverlay extends JPanel {
     // =========================================================================
 
     private void refreshCatalogCache() {
-        cachedCategories = new ArrayList<>(categoryDAO.getAllCategories());
+        cachedCategories = new ArrayList<>(categoryDAO.getActiveCategories());
         cachedCategories.sort(Comparator.comparingInt(Category::getId));
 
         List<Product> prods = productDAO.getAllProducts(true);

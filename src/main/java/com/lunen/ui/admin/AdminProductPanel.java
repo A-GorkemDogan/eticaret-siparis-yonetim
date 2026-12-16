@@ -63,6 +63,8 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.RenderingHints;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
@@ -141,7 +143,6 @@ public class AdminProductPanel extends JPanel {
     private final JButton stockManageButton;
     private final JButton editProductButton;
     private final JButton toggleActiveButton;
-    private final JButton deleteProductButton;
 
     // GÖRÜNÜM 2: Bağımsız Stok & Fiyat Yönetimi (Çoklu Seçim Destekli)
     private Product stockTargetProduct;
@@ -410,18 +411,13 @@ public class AdminProductPanel extends JPanel {
         editProductButton.setEnabled(false);
         editProductButton.addActionListener(e -> openEditWizardForSelected());
 
-        toggleActiveButton = LunenComponents.createSecondaryButton("Pasife Al");
+        toggleActiveButton = LunenComponents.createSecondaryButton("Pasife Al / Aktif Et");
         toggleActiveButton.setEnabled(false);
         toggleActiveButton.addActionListener(e -> handleToggleProductActive());
-
-        deleteProductButton = LunenComponents.createDangerButton("Sil / Pasife Al");
-        deleteProductButton.setEnabled(false);
-        deleteProductButton.addActionListener(e -> handleDeleteOrDeactivateProduct());
 
         catalogRowActions.add(stockManageButton);
         catalogRowActions.add(editProductButton);
         catalogRowActions.add(toggleActiveButton);
-        catalogRowActions.add(deleteProductButton);
 
         catalogFooter.add(catalogStatusLabel, BorderLayout.WEST);
         catalogFooter.add(catalogRowActions, BorderLayout.EAST);
@@ -1324,7 +1320,7 @@ public class AdminProductPanel extends JPanel {
         blockMoveDownBtn.setEnabled(false);
         blockMoveDownBtn.addActionListener(e -> moveSelectedBlock(1));
 
-        blockDeleteBtn = LunenComponents.createDangerButton("Bloğu Sil");
+        blockDeleteBtn = LunenComponents.createDangerButton("Bloğu Kaldır");
         blockDeleteBtn.setEnabled(false);
         blockDeleteBtn.addActionListener(e -> deleteSelectedBlock());
 
@@ -1441,7 +1437,7 @@ public class AdminProductPanel extends JPanel {
         specMoveDownBtn.setEnabled(false);
         specMoveDownBtn.addActionListener(e -> moveSelectedSpec(1));
 
-        specDeleteBtn = LunenComponents.createDangerButton("Özelliği Sil");
+        specDeleteBtn = LunenComponents.createDangerButton("Özelliği Kaldır");
         specDeleteBtn.setEnabled(false);
         specDeleteBtn.addActionListener(e -> deleteSelectedSpec());
 
@@ -2018,7 +2014,7 @@ public class AdminProductPanel extends JPanel {
                 down.setEnabled(canManage && i < draftOptionGroups.size() - 1);
                 down.addActionListener(e -> moveOptionGroup(idx, 1));
 
-                JButton del = createTinyActionButton("Sil");
+                JButton del = createTinyActionButton("Kaldır");
                 del.setForeground(LunenTheme.DANGER);
                 del.setEnabled(canManage);
                 del.addActionListener(e -> {
@@ -2174,21 +2170,17 @@ public class AdminProductPanel extends JPanel {
         tableCard.add(headerStack, BorderLayout.NORTH);
         tableCard.add(tableScroll, BorderLayout.CENTER);
 
-        // Alt 2 sütun: Sol %54 Tekli / Toplu Editör | Sağ %46 Çoklu Görsel Seçici
-        JPanel bottomSplit = createWeightedSplit();
-        bottomSplit.setPreferredSize(new Dimension(600, 265));
-
         // Tekli Editör
         JPanel singleEditor = createSubBox();
         JPanel detailGrid = new JPanel(new GridLayout(1, 3, 10, 0));
         detailGrid.setOpaque(false);
         detailGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
+        detailGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
         detailGrid.add(wrapField("Görünen Ad (Opsiyonel)", varDisplayNameField));
         detailGrid.add(wrapField("Fiyat (TL) *", varPriceField));
         detailGrid.add(wrapField("Stok Adedi *", varStockField));
 
-        JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        actionRow.setOpaque(false);
+        ResponsiveWrapPanel actionRow = new ResponsiveWrapPanel(FlowLayout.LEFT, 8, 6);
         actionRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         actionRow.add(varActiveCheck);
         actionRow.add(varStockMinusBtn);
@@ -2218,8 +2210,7 @@ public class AdminProductPanel extends JPanel {
         bulkModeTitleLabel.setForeground(LunenTheme.ACCENT);
         bulkModeTitleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JPanel quickRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        quickRow.setOpaque(false);
+        ResponsiveWrapPanel quickRow = new ResponsiveWrapPanel(FlowLayout.LEFT, 6, 6);
         quickRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         quickRow.add(createFieldLabel("Toplu Stok:"));
         for (int delta : new int[]{-10, -5, -1, 1, 5, 10}) {
@@ -2231,6 +2222,7 @@ public class AdminProductPanel extends JPanel {
         JPanel bulkGrid = new JPanel(new GridLayout(1, 3, 10, 0));
         bulkGrid.setOpaque(false);
         bulkGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
+        bulkGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
         bulkEditPriceField = createInput("Boş = koru");
         bulkEditStockField = createInput("Boş = koru");
         bulkEditStatusCombo = new JComboBox<>(new String[]{"Değiştirme", "Aktif Yap", "Pasif Yap"});
@@ -2244,8 +2236,7 @@ public class AdminProductPanel extends JPanel {
         bulkApplyImagesCheck.setFont(LunenTheme.FONT_SMALL_BOLD);
         bulkApplyImagesCheck.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JPanel bulkBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        bulkBtns.setOpaque(false);
+        ResponsiveWrapPanel bulkBtns = new ResponsiveWrapPanel(FlowLayout.LEFT, 8, 6);
         bulkBtns.setAlignmentX(Component.LEFT_ALIGNMENT);
         bulkApplyChangesBtn = LunenComponents.createPrimaryButton("Seçili Satırlara Uygula");
         bulkApplyChangesBtn.addActionListener(e -> handleBulkApplyDraftVariants());
@@ -2270,14 +2261,28 @@ public class AdminProductPanel extends JPanel {
 
         // Sağ kart: Kaydırılabilir Çoklu Görsel Seçici
         JPanel pickerBox = createBorderSubBox();
-        JPanel pickerHeader = new JPanel(new BorderLayout(6, 0));
+        JPanel pickerHeader = new JPanel(new BorderLayout(0, 4));
         pickerHeader.setOpaque(false);
+
+        JPanel pickerTopRow = new JPanel(new BorderLayout(8, 0));
+        pickerTopRow.setOpaque(false);
+        JLabel pickerTitle = new JLabel("Bağlı Görseller");
+        pickerTitle.setFont(LunenTheme.FONT_BODY_BOLD);
+        pickerTitle.setForeground(LunenTheme.TEXT_PRIMARY);
+
         JPanel pickerBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         pickerBtns.setOpaque(false);
         pickerBtns.add(varSelectAllImagesBtn);
         pickerBtns.add(varClearImagesBtn);
-        pickerHeader.add(varImageSelectionSummaryLabel, BorderLayout.CENTER);
-        pickerHeader.add(pickerBtns, BorderLayout.EAST);
+
+        pickerTopRow.add(pickerTitle, BorderLayout.WEST);
+        pickerTopRow.add(pickerBtns, BorderLayout.EAST);
+
+        varImageSelectionSummaryLabel.setFont(LunenTheme.FONT_SMALL);
+        varImageSelectionSummaryLabel.setForeground(LunenTheme.TEXT_SECONDARY);
+
+        pickerHeader.add(pickerTopRow, BorderLayout.NORTH);
+        pickerHeader.add(varImageSelectionSummaryLabel, BorderLayout.SOUTH);
 
         JScrollPane pickerScroll = new JScrollPane(varImagePickerPanel);
         pickerScroll.setBorder(BorderFactory.createLineBorder(LunenTheme.BORDER, 1, true));
@@ -2288,7 +2293,64 @@ public class AdminProductPanel extends JPanel {
         pickerBox.add(pickerHeader, BorderLayout.NORTH);
         pickerBox.add(pickerScroll, BorderLayout.CENTER);
 
-        addWeightedChildren(bottomSplit, variantEditorHost, pickerBox, 0.54, 0.46, 14);
+        // Alt 2 sütun: Sol %54 Tekli / Toplu Editör | Sağ %46 Çoklu Görsel Seçici (Saran satırlara göre dinamik yükseklik)
+        JPanel bottomSplit = new JPanel(null) {
+            private int resolveAvailWidth() {
+                int w = getWidth();
+                if (w <= 0 && getParent() != null) {
+                    w = getParent().getWidth();
+                }
+                return w > 0 ? w : 1040;
+            }
+
+            private int computeActiveEditorHeight(int leftW) {
+                JPanel activeCard = bulkEditor.isVisible() && !singleEditor.isVisible() ? bulkEditor : singleEditor;
+                Insets cardIn = activeCard.getInsets();
+                int innerW = Math.max(180, leftW - cardIn.left - cardIn.right);
+                if (activeCard == singleEditor) {
+                    manualOptionSelectorsPanel.setSize(innerW, Math.max(1, manualOptionSelectorsPanel.getHeight()));
+                    actionRow.setSize(innerW, Math.max(1, actionRow.getHeight()));
+                } else {
+                    quickRow.setSize(innerW, Math.max(1, quickRow.getHeight()));
+                    bulkBtns.setSize(innerW, Math.max(1, bulkBtns.getHeight()));
+                }
+                activeCard.setSize(leftW, Math.max(1, activeCard.getHeight()));
+                return Math.max(255, activeCard.getPreferredSize().height);
+            }
+
+            @Override
+            public Dimension getPreferredSize() {
+                int availW = resolveAvailWidth();
+                int gap = 14;
+                int leftW = Math.max(240, (int) Math.round((availW - gap) * 0.54));
+                return new Dimension(600, computeActiveEditorHeight(leftW));
+            }
+
+            @Override
+            public void doLayout() {
+                int availW = getWidth();
+                int availH = getHeight();
+                if (availW <= 0 || availH <= 0) return;
+                int gap = 14;
+                int leftW = Math.max(200, (int) Math.round((availW - gap) * 0.54));
+                int rightW = Math.max(160, availW - gap - leftW);
+                variantEditorHost.setBounds(0, 0, leftW, availH);
+                variantEditorHost.doLayout();
+                pickerBox.setBounds(leftW + gap, 0, rightW, availH);
+                pickerBox.doLayout();
+            }
+        };
+        bottomSplit.setOpaque(false);
+        bottomSplit.add(variantEditorHost);
+        bottomSplit.add(pickerBox);
+
+        panel.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                bottomSplit.revalidate();
+                panel.revalidate();
+            }
+        });
 
         panel.add(tableCard, BorderLayout.CENTER);
         panel.add(bottomSplit, BorderLayout.SOUTH);
@@ -2424,8 +2486,9 @@ public class AdminProductPanel extends JPanel {
         stockManageButton.setEnabled(hasSel && canManage);
         editProductButton.setEnabled(hasSel && canManage);
         toggleActiveButton.setEnabled(hasSel && canManage);
-        deleteProductButton.setEnabled(hasSel && canManage);
-        toggleActiveButton.setText(hasSel && !selectedCatalogProduct.isActive() ? "Aktifleştir" : "Pasife Al");
+        toggleActiveButton.setText(!hasSel
+                ? "Pasife Al / Aktif Et"
+                : (selectedCatalogProduct.isActive() ? "Pasife Al" : "Aktif Et"));
     }
 
     // =========================================================================
@@ -3088,7 +3151,7 @@ public class AdminProductPanel extends JPanel {
         varClearImagesBtn.setEnabled(canEdit && !editingSelectedImagePaths.isEmpty());
 
         if (galleryPaths.isEmpty()) {
-            varImageSelectionSummaryLabel.setText("Bağlı Görseller — Önceki 'Ürün Galerisi' adımından ürün fotoğraflarını yükleyin.");
+            varImageSelectionSummaryLabel.setText("Önceki 'Ürün Galerisi' adımından ürün fotoğraflarını yükleyin.");
             JLabel empty = new JLabel("Henüz galeriye fotoğraf yüklenmedi.");
             empty.setFont(LunenTheme.FONT_SMALL);
             empty.setForeground(LunenTheme.TEXT_MUTED);
@@ -3097,12 +3160,12 @@ public class AdminProductPanel extends JPanel {
             int selCount = editingSelectedImagePaths.size();
             if (multiSelected) {
                 varImageSelectionSummaryLabel.setText(selCount == 0
-                        ? "Toplu Görsel Atama (Seçim yok — Boş bırakırsanız mevcut varyant görselleri korunur)"
-                        : "Toplu Görsel Atama (" + selCount + " görsel seçili — Uygulandığında seçili tüm satırlara atanır)");
+                        ? "Toplu atama: Seçim yok (boş bırakırsanız mevcut görseller korunur)"
+                        : "Toplu atama: " + selCount + " görsel seçili (uygulandığında tüm satırlara atanır)");
             } else {
                 varImageSelectionSummaryLabel.setText(selCount == 0
-                        ? "Bağlı Görseller (0 seçili — Boş bırakılırsa otomatik kapak kullanılır · Tıklayarak birden fazla seçebilirsiniz)"
-                        : "Bağlı Görseller (" + selCount + " görsel seçili — #1 bu varyantın kapak fotoğrafı olur)");
+                        ? "0 görsel seçili — Tıklayarak seçin (boş bırakılırsa otomatik kapak kullanılır)"
+                        : selCount + " görsel seçili — #1 bu varyantın kapak fotoğrafı olur");
             }
 
             for (int i = 0; i < galleryPaths.size(); i++) {
@@ -3371,6 +3434,9 @@ public class AdminProductPanel extends JPanel {
         }
         manualOptionSelectorsPanel.revalidate();
         manualOptionSelectorsPanel.repaint();
+        if (variantEditorHost.getParent() != null) {
+            variantEditorHost.getParent().revalidate();
+        }
     }
 
     private void handleGenerateCombinations() {
@@ -3534,6 +3600,12 @@ public class AdminProductPanel extends JPanel {
         }
         variantEditorHost.revalidate();
         variantEditorHost.repaint();
+        if (variantEditorHost.getParent() != null) {
+            variantEditorHost.getParent().revalidate();
+            if (variantEditorHost.getParent().getParent() != null) {
+                variantEditorHost.getParent().getParent().revalidate();
+            }
+        }
     }
 
     private void handleSaveDraftVariantRow() {
@@ -4084,31 +4156,6 @@ public class AdminProductPanel extends JPanel {
             notifyProductDataChanged();
         } catch (RuntimeException ex) {
             setCatalogStatus("Durum güncellenemedi: " + ex.getMessage(), true);
-        }
-    }
-
-    private void handleDeleteOrDeactivateProduct() {
-        if (!hasManagePermission() || selectedCatalogProduct == null) return;
-        int confirm = JOptionPane.showConfirmDialog(
-                this,
-                "\"" + selectedCatalogProduct.getName() + "\" ürününü silmek istediğinize emin misiniz?\n"
-                        + "(Geçmiş siparişlerde yer alıyorsa silinmez, otomatik pasife alınır.)",
-                "Ürün Sil / Pasife Al",
-                JOptionPane.YES_NO_OPTION,
-                JOptionPane.WARNING_MESSAGE
-        );
-        if (confirm != JOptionPane.YES_OPTION) return;
-
-        try {
-            boolean deleted = productDAO.deleteOrDeactivateProduct(selectedCatalogProduct.getId());
-            reloadCatalogProductsAndStocks();
-            applyProductFilter();
-            setCatalogStatus(deleted
-                    ? "Ürün ve bağlı kayıtları silindi."
-                    : "Ürün geçmiş siparişlerde yer aldığı için pasife alındı.", false);
-            notifyProductDataChanged();
-        } catch (RuntimeException ex) {
-            setCatalogStatus("İşlem başarısız: " + ex.getMessage(), true);
         }
     }
 

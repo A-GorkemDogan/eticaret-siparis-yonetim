@@ -162,16 +162,9 @@ public class BannerDAO {
         }
     }
 
-    /** Banner kaydını kalıcı olarak siler. */
+    /** Soft-delete uyumluluğu: Banner kaydını fiziksel silmek yerine pasife alır (is_active = 0). */
     public void deleteBanner(int bannerId) {
-        SessionManager.getInstance().requirePermission(Permission.MANAGE_BANNERS);
-        String sql = "DELETE FROM banners WHERE id = ?";
-        try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
-            ps.setInt(1, bannerId);
-            ps.executeUpdate();
-        } catch (SQLException e) {
-            throw new RuntimeException("Banner silinemedi.", e);
-        }
+        setBannerActive(bannerId, false);
     }
 
     private void validateBanner(Banner banner) {

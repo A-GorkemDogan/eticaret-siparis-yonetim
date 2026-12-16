@@ -160,7 +160,7 @@ public class AdminShellPanel extends JPanel {
         );
         maybeRegisterAuthorizedTab(
                 user, Permission.MANAGE_CATEGORIES, "Kategoriler",
-                "Mağaza ürün kategorileri oluşturma, düzenleme ve veri bütünlüğü korumalı silme modülü.",
+                "Mağaza ürün kategorileri oluşturma, düzenleme ve aktif/pasif yayın durumu yönetimi modülü.",
                 navItems, quickModuleItems
         );
         maybeRegisterAuthorizedTab(

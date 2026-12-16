@@ -31,7 +31,7 @@ public class ReviewDAO {
                    + "r.rating, r.comment, r.created_at "
                    + "FROM product_reviews r "
                    + "JOIN users u ON u.id = r.user_id "
-                   + "WHERE r.product_id = ? "
+                   + "WHERE r.product_id = ? AND r.is_active = 1 "
                    + "ORDER BY r.created_at DESC, r.id DESC";
         try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
             ps.setInt(1, productId);
@@ -73,7 +73,7 @@ public class ReviewDAO {
     }
 
     public boolean hasUserReviewed(int userId, int productId) {
-        String sql = "SELECT 1 FROM product_reviews WHERE user_id = ? AND product_id = ? LIMIT 1";
+        String sql = "SELECT 1 FROM product_reviews WHERE user_id = ? AND product_id = ? AND is_active = 1 LIMIT 1";
         try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
             ps.setInt(1, userId);
             ps.setInt(2, productId);
@@ -107,20 +107,33 @@ public class ReviewDAO {
             throw new IllegalStateException("Bu ürün için zaten değerlendirme yaptınız.");
         }
 
-        String sql = "INSERT INTO product_reviews (product_id, user_id, rating, comment) VALUES (?, ?, ?, ?)";
-        try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
-            ps.setInt(1, productId);
-            ps.setInt(2, userId);
-            ps.setInt(3, rating);
-            ps.setString(4, comment.trim());
-            ps.executeUpdate();
+        String updateInactiveSql = "UPDATE product_reviews "
+                + "SET rating = ?, comment = ?, is_active = 1, created_at = CURRENT_TIMESTAMP "
+                + "WHERE user_id = ? AND product_id = ? AND is_active = 0";
+        String insertSql = "INSERT INTO product_reviews (product_id, user_id, rating, comment, is_active) "
+                + "VALUES (?, ?, ?, ?, 1)";
+        try (PreparedStatement updPs = getConnection().prepareStatement(updateInactiveSql)) {
+            updPs.setInt(1, rating);
+            updPs.setString(2, comment.trim());
+            updPs.setInt(3, userId);
+            updPs.setInt(4, productId);
+            int updated = updPs.executeUpdate();
+            if (updated == 0) {
+                try (PreparedStatement insPs = getConnection().prepareStatement(insertSql)) {
+                    insPs.setInt(1, productId);
+                    insPs.setInt(2, userId);
+                    insPs.setInt(3, rating);
+                    insPs.setString(4, comment.trim());
+                    insPs.executeUpdate();
+                }
+            }
         } catch (SQLException e) {
             throw new RuntimeException("Değerlendirme kaydedilemedi.", e);
         }
     }
 
     public double getAverageRating(int productId) {
-        String sql = "SELECT COALESCE(AVG(rating), 0) FROM product_reviews WHERE product_id = ?";
+        String sql = "SELECT COALESCE(AVG(rating), 0) FROM product_reviews WHERE product_id = ? AND is_active = 1";
         try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
             ps.setInt(1, productId);
             try (ResultSet rs = ps.executeQuery()) {
@@ -132,7 +145,7 @@ public class ReviewDAO {
     }
 
     public int getReviewCount(int productId) {
-        String sql = "SELECT COUNT(*) FROM product_reviews WHERE product_id = ?";
+        String sql = "SELECT COUNT(*) FROM product_reviews WHERE product_id = ? AND is_active = 1";
         try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
             ps.setInt(1, productId);
             try (ResultSet rs = ps.executeQuery()) {
@@ -159,7 +172,7 @@ public class ReviewDAO {
                         + "FROM product_reviews r "
                         + "JOIN products p ON p.id = r.product_id "
                         + "JOIN users u ON u.id = r.user_id "
-                        + "WHERE 1 = 1 "
+                        + "WHERE r.is_active = 1 "
         );
         List<Object> params = new ArrayList<>();
         if (searchQuery != null && !searchQuery.trim().isEmpty()) {
@@ -199,14 +212,14 @@ public class ReviewDAO {
         SessionManager sm = SessionManager.getInstance();
         sm.requireLoggedIn();
         if (!sm.hasPermission(Permission.MANAGE_PRODUCTS) && !sm.hasPermission(Permission.MANAGE_USERS)) {
-            throw new SecurityException("Yorum silme yetkiniz bulunmuyor.");
+            throw new SecurityException("Yorum moderasyonu yetkiniz bulunmuyor.");
         }
-        String sql = "DELETE FROM product_reviews WHERE id = ?";
+        String sql = "UPDATE product_reviews SET is_active = 0 WHERE id = ?";
         try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
             ps.setInt(1, reviewId);
             ps.executeUpdate();
         } catch (SQLException e) {
-            throw new RuntimeException("Yorum silinemedi.", e);
+            throw new RuntimeException("Yorum pasife alınamadı.", e);
         }
     }
 }

@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS user_addresses (
     neighborhood TEXT NOT NULL,
     full_address TEXT NOT NULL,
     is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -56,7 +57,8 @@ CREATE TABLE IF NOT EXISTS categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     description TEXT,
-    image_path TEXT
+    image_path TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
 );
 
 -- 6. ÜRÜNLER (Katalog Yöneticisi & Admin Yönetir)
@@ -132,6 +134,7 @@ CREATE TABLE IF NOT EXISTS product_reviews (
     user_id INTEGER NOT NULL,
     rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
     comment TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, product_id),
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,

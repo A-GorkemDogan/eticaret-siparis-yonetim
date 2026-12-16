@@ -790,7 +790,7 @@ public class Main {
     }
 
     private static List<Category> loadOrderedCategories(CategoryDAO categoryDAO) {
-        List<Category> cats = new ArrayList<>(categoryDAO.getAllCategories());
+        List<Category> cats = new ArrayList<>(categoryDAO.getActiveCategories());
         cats.sort(Comparator.comparingInt(Category::getId));
         return cats;
     }

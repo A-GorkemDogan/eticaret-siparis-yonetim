@@ -402,7 +402,7 @@ public class LunenMultiImageDropZone extends JPanel {
             fireOnChange();
         });
 
-        JButton removeBtn = createTinyActionBtn("Sil", LunenTheme.DANGER, "Görseli kaldır");
+        JButton removeBtn = createTinyActionBtn("Kaldır", LunenTheme.DANGER, "Görseli kaldır");
         removeBtn.setEnabled(editable);
         removeBtn.addActionListener(e -> {
             imagePaths.remove(index);

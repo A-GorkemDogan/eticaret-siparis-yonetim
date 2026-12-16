@@ -182,7 +182,7 @@ public class LoginPanel extends JPanel {
         panel.addRow(subtitle, 20);
 
         panel.addRow(createFieldLabel("E-posta Adresi"), 6);
-        loginEmailField = createCompactTextField("ornek@lunen.com");
+        loginEmailField = createCompactTextField("ornek@eposta.com");
         loginEmailField.addActionListener(e -> loginPasswordField.requestFocusInWindow());
         panel.addRow(loginEmailField, 14);
 
@@ -199,11 +199,7 @@ public class LoginPanel extends JPanel {
         loginSubmitBtn.setPreferredSize(new Dimension(120, 42));
         loginSubmitBtn.setMinimumSize(new Dimension(120, 42));
         loginSubmitBtn.addActionListener(e -> handleLogin());
-        panel.addRow(loginSubmitBtn, 12);
-
-        JTextArea demoHint = createWrappingTextArea(new Font("Segoe UI", Font.PLAIN, 11), LunenTheme.TEXT_MUTED);
-        demoHint.setText("Test hesapları: musteri@lunen.com · admin@lunen.com · editor@lunen.com · katalog@lunen.com · operasyon@lunen.com");
-        panel.addRow(demoHint, 16);
+        panel.addRow(loginSubmitBtn, 18);
 
         JSeparator sep = new JSeparator();
         sep.setForeground(LunenTheme.BORDER);

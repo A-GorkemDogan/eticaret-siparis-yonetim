@@ -806,7 +806,6 @@ public class CheckoutPanel extends JPanel {
     }
 
     /** Sağ sipariş özetindeki ürün satırı: küçük görsel + sağ üstte dairesel adet rozeti + ad + fiyat */
-   /** Sağ sipariş özetindeki ürün satırı: küçük görsel + sağ üstte dairesel adet rozeti + ad + fiyat */
     private JPanel buildSummaryItemRow(CartItem item) {
         JPanel row = new JPanel(new BorderLayout(10, 0));
         row.setOpaque(false);

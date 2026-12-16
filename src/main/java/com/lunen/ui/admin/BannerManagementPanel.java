@@ -22,7 +22,6 @@ import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
@@ -87,7 +86,6 @@ public class BannerManagementPanel extends JPanel {
     private final DefaultTableModel tableModel;
     private final JTable bannerTable;
     private final JButton toggleActiveBtn;
-    private final JButton deleteBtn;
 
     private final JLabel formHeadingLabel;
     private final JTextField titleField;
@@ -204,16 +202,11 @@ public class BannerManagementPanel extends JPanel {
         JPanel rowActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         rowActions.setOpaque(false);
 
-        toggleActiveBtn = LunenComponents.createSecondaryButton("Aktif / Pasif Yap");
+        toggleActiveBtn = LunenComponents.createSecondaryButton("Pasife Al / Aktif Et");
         toggleActiveBtn.setEnabled(false);
         toggleActiveBtn.addActionListener(e -> handleToggleActive());
 
-        deleteBtn = LunenComponents.createDangerButton("Sil");
-        deleteBtn.setEnabled(false);
-        deleteBtn.addActionListener(e -> handleDelete());
-
         rowActions.add(toggleActiveBtn);
-        rowActions.add(deleteBtn);
 
         listFooter.add(selectionHint, BorderLayout.WEST);
         listFooter.add(rowActions, BorderLayout.EAST);
@@ -449,15 +442,14 @@ public class BannerManagementPanel extends JPanel {
         int row = bannerTable.getSelectedRow();
         if (row < 0 || row >= currentBanners.size()) {
             toggleActiveBtn.setEnabled(false);
-            deleteBtn.setEnabled(false);
+            toggleActiveBtn.setText("Pasife Al / Aktif Et");
             return;
         }
         Banner selected = currentBanners.get(row);
         editingBanner = selected;
 
         toggleActiveBtn.setEnabled(true);
-        toggleActiveBtn.setText(selected.isActive() ? "Pasife Al" : "Aktifleştir");
-        deleteBtn.setEnabled(true);
+        toggleActiveBtn.setText(selected.isActive() ? "Pasife Al" : "Aktif Et");
 
         formHeadingLabel.setText("Banner Düzenle (#" + selected.getId() + ")");
         saveBtn.setText("Değişiklikleri Kaydet");
@@ -493,8 +485,7 @@ public class BannerManagementPanel extends JPanel {
         editingBanner = null;
         bannerTable.clearSelection();
         toggleActiveBtn.setEnabled(false);
-        toggleActiveBtn.setText("Aktif / Pasif Yap");
-        deleteBtn.setEnabled(false);
+        toggleActiveBtn.setText("Pasife Al / Aktif Et");
 
         formHeadingLabel.setText("Yeni Banner Ekle");
         saveBtn.setText("Banner Kaydet");
@@ -642,8 +633,10 @@ public class BannerManagementPanel extends JPanel {
                     if (!q.isEmpty() && !haystack.contains(q)) continue;
 
                     boolean current = selectedTargetId != null && selectedTargetId == c.getId();
+                    String catSub = (desc.isBlank() ? "Kategori #" + c.getId() : desc)
+                            + (c.isActive() ? "" : " · [Pasif]");
                     if (shown > 0) listStack.add(Box.createVerticalStrut(8));
-                    listStack.add(createPickerCard(c.getId(), name, desc.isBlank() ? "Kategori #" + c.getId() : desc, c.getImagePath(), current, () -> {
+                    listStack.add(createPickerCard(c.getId(), name, catSub, c.getImagePath(), current, () -> {
                         selectedTargetId = c.getId();
                         updateTargetIdState();
                         dialog.dispose();
@@ -866,20 +859,6 @@ public class BannerManagementPanel extends JPanel {
         }
     }
 
-    /** Silme sonrasında kalan bannerların sıra numaralarını 1..N olarak sıkıştırır. */
-    private void compactBannerOrders() {
-        List<Banner> remaining = new ArrayList<>(bannerDAO.getAllBanners());
-        remaining.sort(Comparator.comparingInt(Banner::getDisplayOrder).thenComparingInt(Banner::getId));
-        for (int i = 0; i < remaining.size(); i++) {
-            Banner b = remaining.get(i);
-            int desiredOrder = i + 1;
-            if (b.getDisplayOrder() != desiredOrder) {
-                b.setDisplayOrder(desiredOrder);
-                bannerDAO.updateBanner(b);
-            }
-        }
-    }
-
     private void handleToggleActive() {
         if (editingBanner == null) return;
         try {
@@ -887,28 +866,6 @@ public class BannerManagementPanel extends JPanel {
             bannerDAO.setBannerActive(editingBanner.getId(), nextState);
             refreshData();
             showFormStatus(nextState ? "Banner yayına alındı." : "Banner pasife alındı.", false);
-            notifyBannersChanged();
-        } catch (Exception ex) {
-            showFormStatus(ex.getMessage(), true);
-        }
-    }
-
-    private void handleDelete() {
-        if (editingBanner == null) return;
-        int confirm = JOptionPane.showConfirmDialog(
-                this,
-                "\"" + editingBanner.getTitle() + "\" banner kaydını silmek istediğinize emin misiniz?",
-                "Banner Sil",
-                JOptionPane.YES_NO_OPTION,
-                JOptionPane.WARNING_MESSAGE
-        );
-        if (confirm != JOptionPane.YES_OPTION) return;
-
-        try {
-            bannerDAO.deleteBanner(editingBanner.getId());
-            compactBannerOrders();
-            refreshData();
-            showFormStatus("Banner silindi ve sıralama güncellendi.", false);
             notifyBannersChanged();
         } catch (Exception ex) {
             showFormStatus(ex.getMessage(), true);
